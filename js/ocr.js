@@ -22,34 +22,69 @@ function chargerTesseract() {
   return chargement;
 }
 
-/** Réduit, met en gris et augmente le contraste : la lecture est plus fiable et plus rapide. */
-async function preparerImage(fichier) {
+/**
+ * Prépare la photo pour la lecture (v19) :
+ * - taille réglée sur la LARGEUR (~1600 px) pour garder les caractères assez gros, même sur une longue facture ;
+ *   les petites images sont agrandies (x2 max) ;
+ * - noir et blanc par zone (seuil local de Bradley) : chaque point est comparé à la moyenne de son voisinage,
+ *   ce qui enlève les ombres et le papier gris.
+ */
+export async function preparerImage(fichier) {
   const bitmap = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
-  const max = 1800;
-  const echelle = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const echelle = Math.min(2, 1600 / bitmap.width, 4000 / bitmap.height);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * echelle);
-  canvas.height = Math.round(bitmap.height * echelle);
+  const w = canvas.width = Math.max(1, Math.round(bitmap.width * echelle));
+  const ht = canvas.height = Math.max(1, Math.round(bitmap.height * echelle));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, w, ht);
   bitmap.close && bitmap.close();
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const img = ctx.getImageData(0, 0, w, ht);
   const p = img.data;
-  let min = 255, maxL = 0;
-  const gris = new Uint8ClampedArray(p.length / 4);
-  for (let i = 0, j = 0; i < p.length; i += 4, j++) {
-    const g = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
-    gris[j] = g;
-    if (g < min) min = g;
-    if (g > maxL) maxL = g;
+  const gris = new Uint8ClampedArray(w * ht);
+  for (let i = 0, j = 0; i < p.length; i += 4, j++) gris[j] = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+  // Image intégrale : somme rapide des gris sur n'importe quel rectangle
+  const W = w + 1;
+  const integ = new Uint32Array(W * (ht + 1));
+  for (let y = 1; y <= ht; y++) {
+    let ligne = 0;
+    for (let x = 1; x <= w; x++) {
+      ligne += gris[(y - 1) * w + (x - 1)];
+      integ[y * W + x] = integ[(y - 1) * W + x] + ligne;
+    }
   }
-  const etendue = Math.max(1, maxL - min);
-  for (let i = 0, j = 0; i < p.length; i += 4, j++) {
-    const v = Math.min(255, Math.max(0, ((gris[j] - min) / etendue) * 255 * 1.15 - 15));
-    p[i] = p[i + 1] = p[i + 2] = v;
+  const demi = Math.max(8, Math.round(w / 32)), seuil = 0.15;
+  for (let y = 0; y < ht; y++) {
+    const y1 = Math.max(0, y - demi), y2 = Math.min(ht, y + demi + 1);
+    for (let x = 0; x < w; x++) {
+      const x1 = Math.max(0, x - demi), x2 = Math.min(w, x + demi + 1);
+      const somme = integ[y2 * W + x2] - integ[y1 * W + x2] - integ[y2 * W + x1] + integ[y1 * W + x1];
+      const nb = (x2 - x1) * (y2 - y1);
+      const v = gris[y * w + x] * nb < somme * (1 - seuil) ? 0 : 255;
+      const k = (y * w + x) * 4;
+      p[k] = p[k + 1] = p[k + 2] = v;
+    }
   }
   ctx.putImageData(img, 0, 0);
   return canvas;
+}
+
+/** Lit le texte d'une image préparée. Réglage « colonne de texte » (comme une facture). */
+export async function lireTexte(canvas, progres = () => {}) {
+  const Tesseract = await chargerTesseract();
+  const worker = await Tesseract.createWorker(['fra', 'eng'], 1, {
+    logger: m => {
+      if (m.status === 'recognizing text') progres('Lecture du texte…', 30 + m.progress * 70);
+      else if (m.status && m.status.includes('loading')) progres('Chargement du module de lecture…', 10 + (m.progress || 0) * 20);
+    }
+  });
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
+    const { data } = await worker.recognize(canvas);
+    return data.text || '';
+  } finally {
+    worker.terminate().catch(() => {});
+  }
 }
 
 /** Choix : prendre une photo avec l'appareil, ou choisir une image (capture d'écran, photo déjà prise). */
@@ -92,33 +127,23 @@ async function lire(fichier) {
   });
   const progres = (txt, pct) => { statut.textContent = txt; barre.firstChild.style.width = Math.round(pct) + '%'; };
 
-  let worker;
   try {
     const canvas = await preparerImage(fichier);
     progres('Chargement du module de lecture…', 10);
-    const Tesseract = await chargerTesseract();
-    worker = await Tesseract.createWorker(['fra', 'eng'], 1, {
-      logger: m => {
-        if (m.status === 'recognizing text') progres('Lecture du texte…', 30 + m.progress * 70);
-        else if (m.status && m.status.includes('loading')) progres('Chargement du module de lecture…', 10 + (m.progress || 0) * 20);
-      }
-    });
-    const { data } = await worker.recognize(canvas);
+    const texte = await lireTexte(canvas, progres);
     canvas.width = canvas.height = 0; // libère l'image
-    const resultat = analyserFacture(data.text || '', E.commerces);
+    const resultat = analyserFacture(texte, E.commerces);
     fermerAttente();
     const trouves = [resultat.montant && 'montant', resultat.date && 'date', resultat.commerce && 'commerce'].filter(Boolean);
     toast(trouves.length ? `Lu : ${trouves.join(', ')}. Vérifie avant d'enregistrer.` : 'Rien de lisible — entre les valeurs à la main.', trouves.length ? 'info' : 'erreur');
     ouvrirSaisie({
       type: 'depense', source: 'photo',
-      prerempli: { montant: resultat.montant, date: resultat.date, commerce: resultat.commerce, lu: true, texte: data.text, image }
+      prerempli: { montant: resultat.montant, date: resultat.date, commerce: resultat.commerce, enTete: resultat.enTete, lu: true, texte, image }
     });
   } catch (e) {
     console.warn('ocr', e);
     fermerAttente && fermerAttente();
     toast(e.message === 'telechargement' ? 'Module de lecture indisponible (pas de réseau ?). Saisie manuelle.' : 'Lecture impossible. Saisie manuelle.', 'erreur');
     ouvrirSaisie({ type: 'depense', source: 'manuelle', prerempli: { image } });
-  } finally {
-    if (worker) worker.terminate().catch(() => {});
   }
 }

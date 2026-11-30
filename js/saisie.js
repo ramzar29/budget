@@ -139,7 +139,8 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       await enregistrerFacture({
         factureId: principale?.factureId, date: date.value, commerce: commerce.value.trim(), type, lignes,
         source: principale?.source || source, note: note.value.trim(), remplaceFixeId,
-        anciennesLignes: lignesExistantes || [], historiqueMontant: chaine.length >= 2 ? JSON.stringify(chaine) : ''
+        anciennesLignes: lignesExistantes || [], historiqueMontant: chaine.length >= 2 ? JSON.stringify(chaine) : '',
+        enTeteLue: !edition && prerempli.lu ? prerempli.enTete || '' : ''
       });
       fermer();
       toast(edition ? 'Modification enregistrée ✓' : `${type === 'revenu' ? 'Revenu' : 'Dépense'} de ${argent(t)} enregistré${type === 'revenu' ? '' : 'e'} ✓`);

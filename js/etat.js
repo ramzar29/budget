@@ -94,12 +94,26 @@ async function apprendreCommerce(nom, categorie, sousCategorie) {
   }
 }
 
+/**
+ * Apprentissage des photos (v19) : si le haut de la facture lu par la photo (« C0STC0 WH5LE ») ne permettait pas
+ * de reconnaître le commerce choisi, on l'ajoute à ses mots-clés. La prochaine facture sera reconnue directement.
+ */
+async function apprendreLecture(nom, enTete) {
+  const cle = normaliser(enTete).replace(/\|/g, ' ');
+  if (!nom || cle.length < 4) return;
+  const commerces = await tous('Commerces');
+  const c = commerces.find(x => normaliser(x.nom) === normaliser(nom)) || trouverCommerce(commerces, nom);
+  if (!c || trouverCommerce([c], cle)) return; // déjà reconnu tel quel
+  const cles = String(c.motsCles || '').split('|').filter(Boolean);
+  await sauver('Commerces', { ...c, motsCles: cles.concat(cle).join('|') });
+}
+
 // ---------- transactions
 /**
  * Enregistre une facture (une ou plusieurs lignes séparées) ou un revenu.
  * lignes = [{ categorie, sousCategorie, montant }]
  */
-export async function enregistrerFacture({ factureId, date, commerce, type, lignes, source, note, remplaceFixeId, anciennesLignes = [], historiqueMontant = '' }) {
+export async function enregistrerFacture({ factureId, date, commerce, type, lignes, source, note, remplaceFixeId, anciennesLignes = [], historiqueMontant = '', enTeteLue = '' }) {
   const fid = factureId || uuid();
   const mois = date.slice(0, 7);
   const saisiPar = E.moi;
@@ -122,6 +136,7 @@ export async function enregistrerFacture({ factureId, date, commerce, type, lign
   const retirees = anciennesLignes.filter(l => !gardees.has(l.id)).map(l => ({ ...l, supprime: true }));
   if (retirees.length) await sauver('Transactions', retirees);
   if (type === 'depense' && !remplaceFixeId && commerce) await apprendreCommerce(commerce, lignes[0].categorie, lignes[0].sousCategorie);
+  if (type === 'depense' && commerce && enTeteLue) await apprendreLecture(commerce, enTeteLue);
   synchroniserBientot();
   return fid;
 }
