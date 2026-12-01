@@ -1,7 +1,7 @@
 // Données chargées en mémoire et opérations métier (sauvegarde, apprentissage, matérialisation).
 import { tous, sauver, ecrireBrut, getMeta, uuid } from './db.js';
 import { categoriesDeDepart, categoriesAjoutees, commercesDeDepart, EPOQUE, ICONES } from './defaults.js';
-import { moisCourant, occurrencesAMaterialiser, normaliser, trouverCommerce, montantA, datesRevenu, datesFixe, idFixe, montantFixe, premierPaiement, aujourdhui, decalerMois } from './calc.js';
+import { moisCourant, occurrencesAMaterialiser, normaliser, trouverCommerce, montantA, datesRevenu, datesFixe, idFixe, montantFixe, premierPaiement, aujourdhui, decalerMois, configurerFeries } from './calc.js';
 import { synchroniserBientot } from './sync.js';
 
 export const E = {
@@ -22,6 +22,7 @@ export async function charger() {
   E.fixes = fixes;
   E.revenus = revenus;
   E.reglages = Object.fromEntries(reglages.map(r => [r.id, r.valeur]));
+  configurerFeries(E.reglages.joursFeries);
   E.debut = E.reglages.debut || moisCourant();
   E.moi = (await getMeta('moi')) || '';
   return E;

@@ -457,7 +457,7 @@ async function lierFixe(choix, v) {
   if (choix === '__creer') {
     rec = { id: uuid(), nom: v.nom, categorie: v.categorie, sousCategorie: v.sousCategorie, montant: v.paiement, frequence: v.frequence,
       moisPaiement: '', dateReference: v.debut, historique: JSON.stringify([{ du: '2000-01-01', montant: v.paiement }]),
-      motsCles: '', actif: true };
+      motsCles: '', actif: true, jourOuvrable: v.frequence === 'mensuel' };
   } else {
     const fx = E.fixes.find(f => f.id === choix);
     if (!fx) return '';

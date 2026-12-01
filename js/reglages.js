@@ -2,7 +2,7 @@
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
 import { E, categoriesPar, icone, reglage, rafraichirPrevus, utilisateurs, epicerie } from './etat.js';
 import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
-import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois } from './calc.js';
+import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
 import qrcode from './qrcode.js'; // copie locale (aucun site externe : le code QR contient le jeton)
 import { definirNip, verifierNip, biometrieDisponible, biometrieActive, activerBiometrie, desactiverBiometrie } from './lock.js';
@@ -62,13 +62,16 @@ export async function ecranReglages(rafraichir) {
     h('p', { class: 'aide' }, 'Prêts, paiements supplémentaires et intérêts économisés. Ce choix ne touche que ce téléphone ; '
       + 'les données des prêts sont sauvegardées dans le Google Sheets (onglet Prets).')));
 
+  // ---- Jours fériés (partagés par la synchro)
+  racine.append(sectionFeries(rafraichir));
+
   // ---- Catégories
   racine.append(section('🗂️ Catégories',
     rangee('Catégories de dépenses', `${categoriesPar('depense').size} catégories`, () => gererCategories('depense', rafraichir)),
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v23'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v24'));
   return racine;
 }
 
@@ -89,7 +92,7 @@ export function ecranRecurrents(rafraichir) {
     h('button', { class: 'btn lien', onclick: () => modifierRevenu(null, rafraichir) }, '➕ Ajouter un revenu récurrent')));
 
   const pretDe = f => E.prets.find(p => p.genre === 'pret' && !p.supprime && p.fixeId === f.id);
-  const fixes = E.fixes.map(f => rangee(f.nom,
+  const fixes = E.fixes.map(f => rangee(f.nom + (reporteOuvrable(f) ? ' ↪' : ''),
     `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${pretDe(f) ? ` · 🔗 Prêt : ${pretDe(f).nom}` : ''}`,
     () => modifierFixe(f, rafraichir), '›', f.actif === false ? 'inactif' : ''));
   racine.append(section('📌 Dépenses fixes', ...fixes,
@@ -415,6 +418,7 @@ function modifierFixe(f, rafraichir) {
       ? `perso:${Math.max(1, parseInt(nbPerso.value, 10) || 1)}:${unitePerso.value}` : freq.value;
     const motsCles = h('input', { type: 'text', value: f.motsCles || '', placeholder: 'Ex. : hydro, hydro-quebec' });
     const actif = h('input', { type: 'checkbox', checked: f.actif !== false });
+    const ouvrable = h('input', { type: 'checkbox', checked: reporteOuvrable(f) });
     const histTexte = hist.length > 1 ? h('small', { class: 'aide' }, 'Historique : ',
       hist.map(x => x.du <= '2000-01-01' ? `${argent(x.montant)} au départ` : `${argent(x.montant)} dès le ${x.du}`).join(' · ')) : null;
 
@@ -439,7 +443,7 @@ function modifierFixe(f, rafraichir) {
       const rec = { ...f, nom: nom.value.trim(), categorie: c, sousCategorie: s, montant: h2[h2.length - 1].montant, frequence,
         moisPaiement: !versements ? '' : modeDates ? datesListe.join(',') : [...moisChoisis].sort((a, b) => a - b).join(','),
         dateReference: versements && modeDates ? '' : datePremier.value, historique: JSON.stringify(h2),
-        motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked };
+        motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked, jourOuvrable: ouvrable.checked };
       await sauver('DepensesFixes', rec);
       E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
       await rafraichirPrevus(rec.id);
@@ -447,6 +451,8 @@ function modifierFixe(f, rafraichir) {
     } },
       champ('Nom', nom), champ('Catégorie', cat),
       champ('Fréquence', freq), zonePerso, zoneMode, zonePremier, zoneMois, zoneDates,
+      h('label', { class: 'case' }, ouvrable, ' ↪ Reporter au jour ouvrable suivant'),
+      h('small', { class: 'aide' }, 'Si le paiement tombe une fin de semaine ou un jour férié (Réglages › Jours fériés), il passe au jour ouvrable suivant.'),
       champ('Montant par paiement', montant, 'Modifiable pour un paiement précis dans l\'écran Mouvements.'),
       nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
       histTexte,
@@ -528,3 +534,71 @@ function gererCommerces(rafraichir) {
 }
 
 export { moisCourant };
+
+// ------------------------------------------------------------------ Jours fériés
+function configFeriesLue() {
+  let c = {};
+  try { c = JSON.parse(E.reglages.joursFeries || '{}') || {}; } catch { c = {}; }
+  return { off: Array.isArray(c.off) ? c.off : [], ajouts: Array.isArray(c.ajouts) ? c.ajouts : [] };
+}
+/** Enregistre la liste (partagée) et recalcule les dates des dépenses fixes reportées au jour ouvrable. */
+async function sauverFeries(cfg) {
+  const txt = JSON.stringify(cfg);
+  E.reglages.joursFeries = txt;
+  configurerFeries(txt);
+  await reglage('joursFeries', txt);
+  for (const f of E.fixes) if (reporteOuvrable(f)) await rafraichirPrevus(f.id);
+}
+const dateFr = s => versDate(s).toLocaleDateString('fr-CA', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(/^(\S+ )1 /, '$11er ');
+
+function sectionFeries(rafraichir) {
+  const cfg = configFeriesLue();
+  const auj = aujourdhui(), a = Number(auj.slice(0, 4));
+  const prochains = [...joursFeries(a), ...joursFeries(a + 1)];
+  const prochain = cle => prochains.find(x => x.cle === cle && x.observe >= auj);
+  const texte = x => dateFr(x.date) + (x.observe !== x.date ? ` → congé le ${dateFr(x.observe)}` : '');
+  const autos = Object.keys(FERIES_AUTO).map(cle => {
+    const actif = !cfg.off.includes(cle), p = prochain(cle);
+    return rangee(FERIES_AUTO[cle], actif ? (p ? texte(p) : '') : 'Désactivé (la banque est ouverte)', async () => {
+      await sauverFeries({ ...cfg, off: actif ? [...cfg.off, cle] : cfg.off.filter(k => k !== cle) });
+      toast(actif ? `${FERIES_AUTO[cle]} désactivé` : `${FERIES_AUTO[cle]} activé ✓`);
+      rafraichir();
+    }, actif ? '✓' : '○', actif ? '' : 'inactif');
+  });
+  const ajouts = cfg.ajouts.slice().sort((x, y) => String(x.date).localeCompare(String(y.date))).map(x => {
+    const p = prochain(x.id);
+    return rangee(x.nom || 'Jour férié', (x.annuel ? 'Chaque année · ' : 'Une fois · ') + (p ? texte(p) : dateFr(x.date)),
+      () => modifierFerie(x, cfg, rafraichir));
+  });
+  return section('📅 Jours fériés', ...autos, ...ajouts,
+    h('button', { class: 'btn lien', onclick: () => modifierFerie(null, cfg, rafraichir) }, '➕ Ajouter un jour férié'),
+    h('p', { class: 'aide' }, 'Utilisés par les dépenses fixes « Reporter au jour ouvrable suivant ». Touche un jour automatique pour le '
+      + 'désactiver. Un jour férié qui tombe la fin de semaine est congé le jour ouvrable suivant. Liste partagée par la synchro.'));
+}
+
+function modifierFerie(x, cfg, rafraichir) {
+  const nouveau = !x;
+  feuille(nouveau ? 'Nouveau jour férié' : x.nom, (corps, fermer) => {
+    const nom = h('input', { type: 'text', value: x ? x.nom : '', placeholder: 'Ex. : Jour du Souvenir' });
+    const date = h('input', { type: 'date', value: x ? x.date : aujourdhui() });
+    const annuel = h('input', { type: 'checkbox', checked: x ? !!x.annuel : true });
+    corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
+      e.preventDefault();
+      if (!nom.value.trim()) return toast('Donne un nom au jour férié', 'erreur');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) return toast('Choisis une date', 'erreur');
+      const rec = { id: x ? x.id : uuid(), nom: nom.value.trim(), date: date.value, annuel: annuel.checked };
+      await sauverFeries({ ...cfg, ajouts: cfg.ajouts.filter(y => y.id !== rec.id).concat(rec) });
+      fermer(); rafraichir(); toast('Jour férié enregistré ✓');
+    } },
+      champ('Nom', nom), champ('Date', date),
+      h('label', { class: 'case' }, annuel, ' Chaque année (même jour)'),
+      h('small', { class: 'aide' }, 'Décoché : seulement à cette date-là.'),
+      h('div', { class: 'rangee-boutons' },
+        nouveau ? null : h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+          if (!await confirmer(`Supprimer « ${x.nom} » ?`, { oui: 'Supprimer', danger: true })) return;
+          await sauverFeries({ ...cfg, ajouts: cfg.ajouts.filter(y => y.id !== x.id) });
+          fermer(); rafraichir(); toast('Jour férié supprimé');
+        } }, 'Supprimer'),
+        h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
+  });
+}

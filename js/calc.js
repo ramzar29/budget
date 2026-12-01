@@ -130,8 +130,85 @@ export function jourPaiement(f) {
 const jourDansMois = (moisTxt, jour) => `${moisTxt}-${pad(Math.min(jour, finDuMois(moisTxt).getDate()))}`;
 const indexMois = moisTxt => Number(moisTxt.slice(0, 4)) * 12 + Number(moisTxt.slice(5, 7)) - 1;
 
-/** Dates de paiement d'une dépense fixe dans un mois. Rien avant la date du premier paiement. */
+// ---------- jours fériés (congés bancaires du Québec) et jour ouvrable
+export const FERIES_AUTO = {
+  an: 'Jour de l\'An', vendrediSaint: 'Vendredi saint', lundiPaques: 'Lundi de Pâques', patriotes: 'Journée nationale des patriotes',
+  stJean: 'Fête nationale (24 juin)', canada: 'Fête du Canada (1er juillet)', travail: 'Fête du Travail',
+  actionGrace: 'Action de grâce', noel: 'Noël', lendemainNoel: 'Lendemain de Noël'
+};
+// Réglage partagé « joursFeries » : { off: [clés désactivées], ajouts: [{ id, nom, date, annuel }] }
+let configFeries = { off: [], ajouts: [] };
+const cacheFeries = new Map();
+export function configurerFeries(texte) {
+  let c = {};
+  try { c = JSON.parse(texte || '{}') || {}; } catch { c = {}; }
+  configFeries = { off: Array.isArray(c.off) ? c.off : [], ajouts: Array.isArray(c.ajouts) ? c.ajouts : [] };
+  cacheFeries.clear();
+}
+function paques(a) { // calcul grégorien anonyme
+  const b = a % 19, c = Math.floor(a / 100), d = a % 100, e = Math.floor(c / 4), f = c % 4, g = Math.floor((c + 8) / 25);
+  const hh = (19 * b + c - e - Math.floor((c - g + 1) / 3) + 15) % 30, i = Math.floor(d / 4), k = d % 4;
+  const l = (32 + 2 * f + 2 * i - hh - k) % 7, m = Math.floor((b + 11 * hh + 22 * l) / 451);
+  const mois = Math.floor((hh + l - 7 * m + 114) / 31), jour = ((hh + l - 7 * m + 114) % 31) + 1;
+  return new Date(a, mois - 1, jour);
+}
+const plusJours = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const nemeLundi = (a, mois, n) => { const d = new Date(a, mois - 1, 1); while (d.getDay() !== 1) d.setDate(d.getDate() + 1); return plusJours(d, 7 * (n - 1)); };
+const finDeSemaine = d => d.getDay() === 0 || d.getDay() === 6;
+/**
+ * Jours fériés d'une année : [{ cle, nom, date, observe, auto, actif }].
+ * Un jour férié à date fixe (ou ajouté « chaque année ») qui tombe la fin de semaine est congé le jour ouvrable suivant (observe).
+ */
+export function joursFeries(a) {
+  const p = paques(a);
+  const patriotes = new Date(a, 4, 24); while (patriotes.getDay() !== 1) patriotes.setDate(patriotes.getDate() - 1);
+  const liste = [
+    ['an', new Date(a, 0, 1), true], ['vendrediSaint', plusJours(p, -2)], ['lundiPaques', plusJours(p, 1)], ['patriotes', patriotes],
+    ['stJean', new Date(a, 5, 24), true], ['canada', new Date(a, 6, 1), true], ['travail', nemeLundi(a, 9, 1)],
+    ['actionGrace', nemeLundi(a, 10, 2)], ['noel', new Date(a, 11, 25), true], ['lendemainNoel', new Date(a, 11, 26), true]
+  ].map(([cle, d, fixe]) => ({ cle, nom: FERIES_AUTO[cle], d, fixe: !!fixe, auto: true, actif: !configFeries.off.includes(cle) }));
+  for (const x of configFeries.ajouts) {
+    if (!dateComplete(x.date)) continue;
+    const date = x.annuel ? `${a}${String(x.date).slice(4)}` : String(x.date);
+    if (!date.startsWith(a + '-')) continue;
+    liste.push({ cle: x.id, nom: x.nom || 'Jour férié', d: versDate(date), fixe: !!x.annuel, auto: false, actif: true });
+  }
+  liste.sort((x, y) => x.d - y.d);
+  const pris = new Set();
+  for (const x of liste) {
+    let d = new Date(x.d);
+    if (x.fixe) while (finDeSemaine(d) || pris.has(ymd(d))) d = plusJours(d, 1);
+    x.date = ymd(x.d); x.observe = ymd(d);
+    if (x.actif) pris.add(x.observe);
+    delete x.d; delete x.fixe;
+  }
+  return liste;
+}
+function feriesDe(a) {
+  if (!cacheFeries.has(a)) cacheFeries.set(a, new Set(joursFeries(a).filter(x => x.actif).map(x => x.observe)));
+  return cacheFeries.get(a);
+}
+/** Jour ouvrable à partir d'une date (sens 1 : suivant, -1 : précédent), en sautant fins de semaine et jours fériés. */
+export function jourOuvrable(s, sens = 1) {
+  let d = versDate(s);
+  while (finDeSemaine(d) || feriesDe(d.getFullYear()).has(ymd(d))) d = plusJours(d, sens);
+  return ymd(d);
+}
+export const reporteOuvrable = f => f.jourOuvrable === true || String(f.jourOuvrable).toUpperCase() === 'TRUE';
+
+/**
+ * Dates de paiement d'une dépense fixe dans un mois. Rien avant la date du premier paiement.
+ * Avec « Reporter au jour ouvrable suivant » : un paiement identifié par mois (mensuel…) reste dans son mois
+ * (jour ouvrable précédent si le report le ferait sortir du mois) ; un paiement par date (hebdo…) peut passer au mois suivant.
+ */
 export function datesFixe(f, moisTxt) {
+  if (!reporteOuvrable(f)) return datesFixeBrut(f, moisTxt);
+  if (!parDate(f)) return datesFixeBrut(f, moisTxt).map(d => { const s = jourOuvrable(d); return s.startsWith(moisTxt + '-') ? s : jourOuvrable(d, -1); });
+  const dates = [...datesFixeBrut(f, decalerMois(moisTxt, -1)), ...datesFixeBrut(f, moisTxt)].map(d => jourOuvrable(d));
+  return [...new Set(dates)].filter(d => d.startsWith(moisTxt + '-'));
+}
+
+function datesFixeBrut(f, moisTxt) {
   if (f.actif === false) return [];
   const premier = premierPaiement(f);
   if (premier && moisTxt < premier.slice(0, 7)) return [];
