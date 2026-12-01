@@ -87,7 +87,7 @@ export function ecranEcon(aller) {
       h('div', { class: 'pret-tete' }, h('strong', {}, pret.nom || 'Prêt'), h('span', { class: 'chevron' }, '›')),
       a ? h('div', { class: 'deux-col' },
         h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(verseExtra(a)))),
-        h('div', {}, h('small', {}, 'Économisé'), h('strong', { class: 'positif' }, argent(a.economie))),
+        h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie))),
         h('div', { class: 'pleine' }, h('small', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`), h('br'),
           h('small', {}, 'Dernier paiement : ', finTexte(a)),
           ecart ? h('small', { class: ecart.classe }, ' · ' + ecart.texte) : null))
@@ -121,7 +121,7 @@ export function ecranPret(pretId, aller) {
         tauxActuel ? h('small', { class: 'detail' }, METHODES_COURT[tauxActuel.methode] || '') : null),
       h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(verseExtra(a))),
         h('small', { class: 'detail' }, pluriel(a.p.extras.length, 'paiement') + ' supplémentaire' + (a.p.extras.length > 1 ? 's' : ''))),
-      h('div', {}, h('small', {}, 'Économisé'), h('strong', { class: 'positif' }, argent(a.economie)),
+      h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie)),
         a.paiementsEnMoins ? h('small', { class: 'detail' }, tempsGagne(a.paiementsEnMoins, freq)) : null),
       h('div', { class: 'pleine' }, h('small', {}, `Paiement régulier : ${argent(a.p.pret.paiement)} ${FREQUENCES[freq].toLowerCase()}`))),
     h('div', { class: 'ligne-parjour' }, `🏁 Dernier paiement : ${finTexte(a)}`,
@@ -220,7 +220,7 @@ function ajouterExtra(pret, a) {
           r.paiementsEnMoins ? h('li', {}, tempsGagne(r.paiementsEnMoins, a.p.pret.frequence)) : null,
           h('li', {}, `Dernier paiement : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
           r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
-          h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} économisés`)));
+          h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
     };
     montant.addEventListener('input', majApercu);
     date.addEventListener('input', majApercu);
