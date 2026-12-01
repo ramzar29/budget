@@ -58,6 +58,8 @@ function ecartFinPrevue(a) {
   if (mois === 0) return { texte: 'à la fin prévue', classe: '' };
   return { texte: `${Math.abs(mois)} mois ${mois > 0 ? 'après' : 'avant'} la fin prévue (${dateCourte(prevue)})`, classe: mois > 0 ? 'negatif' : 'positif' };
 }
+/** Somme des paiements supplémentaires d'un prêt. */
+const verseExtra = a => Math.round(a.p.extras.reduce((s, e) => s + e.montant, 0) * 100) / 100;
 const finTexte = a => a.complet.finJamais ? 'jamais (le paiement ne couvre pas les intérêts)' : dateLongue(depuisJour(a.complet.fin));
 
 // ------------------------------------------------------------------ liste des prêts
@@ -74,18 +76,20 @@ export function ecranEcon(aller) {
   }
   const analyses = prets.map(p => ({ pret: p, a: analyse(p.id, false) }));
   const total = analyses.reduce((s, x) => s + (x.a ? x.a.economie : 0), 0);
+  const totalVerse = analyses.reduce((s, x) => s + (x.a ? verseExtra(x.a) : 0), 0);
   racine.append(h('section', { class: 'carte resume positif' },
     h('small', {}, 'Intérêts économisés (tous les prêts)'),
     h('div', { class: 'gros-montant' }, argent(total)),
-    h('small', {}, 'grâce à tes paiements supplémentaires')));
+    h('small', {}, `grâce à ${argent(totalVerse)} remboursés en extra`)));
   for (const { pret, a } of analyses) {
     const ecart = a && ecartFinPrevue(a);
     racine.append(h('button', { class: 'carte carte-pret', onclick: () => aller('pret', { pretId: pret.id }) },
       h('div', { class: 'pret-tete' }, h('strong', {}, pret.nom || 'Prêt'), h('span', { class: 'chevron' }, '›')),
       a ? h('div', { class: 'deux-col' },
-        h('div', {}, h('small', {}, 'Solde aujourd\'hui'), h('strong', {}, argent(a.complet.reperes[a.auj].solde))),
+        h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(verseExtra(a)))),
         h('div', {}, h('small', {}, 'Économisé'), h('strong', { class: 'positif' }, argent(a.economie))),
-        h('div', { class: 'pleine' }, h('small', {}, 'Dernier paiement : ', finTexte(a)),
+        h('div', { class: 'pleine' }, h('small', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`), h('br'),
+          h('small', {}, 'Dernier paiement : ', finTexte(a)),
           ecart ? h('small', { class: ecart.classe }, ' · ' + ecart.texte) : null))
         : h('p', { class: 'aide' }, 'Informations incomplètes — touche pour compléter.')));
   }
@@ -115,9 +119,11 @@ export function ecranPret(pretId, aller) {
       h('div', {}, h('small', {}, 'Solde aujourd\'hui (calculé)'), h('strong', {}, argent(a.complet.reperes[a.auj].solde))),
       h('div', {}, h('small', {}, 'Taux actuel'), h('strong', {}, tauxActuel ? pourcent(tauxActuel.taux) : '—'),
         tauxActuel ? h('small', { class: 'detail' }, METHODES_COURT[tauxActuel.methode] || '') : null),
-      h('div', {}, h('small', {}, 'Paiement'), h('strong', {}, argent(a.p.pret.paiement)), h('small', { class: 'detail' }, FREQUENCES[freq].toLowerCase())),
+      h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(verseExtra(a))),
+        h('small', { class: 'detail' }, pluriel(a.p.extras.length, 'paiement') + ' supplémentaire' + (a.p.extras.length > 1 ? 's' : ''))),
       h('div', {}, h('small', {}, 'Économisé'), h('strong', { class: 'positif' }, argent(a.economie)),
-        a.paiementsEnMoins ? h('small', { class: 'detail' }, tempsGagne(a.paiementsEnMoins, freq)) : null)),
+        a.paiementsEnMoins ? h('small', { class: 'detail' }, tempsGagne(a.paiementsEnMoins, freq)) : null),
+      h('div', { class: 'pleine' }, h('small', {}, `Paiement régulier : ${argent(a.p.pret.paiement)} ${FREQUENCES[freq].toLowerCase()}`))),
     h('div', { class: 'ligne-parjour' }, `🏁 Dernier paiement : ${finTexte(a)}`,
       ecart ? h('small', { class: ecart.classe }, h('br'), ecart.texte) : null),
     a.renouv !== null && a.renouv > a.auj ? h('div', { class: 'ligne-epicerie' },
@@ -132,8 +138,8 @@ export function ecranPret(pretId, aller) {
     () => voirExtra(pret, e)));
   racine.append(section('💸 Paiements supplémentaires',
     ...(lignesExtras.length ? lignesExtras : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')]),
-    lignesExtras.length ? h('div', { class: 'ligne-total' }, h('strong', {}, 'Cumulatif'),
-      h('strong', { class: 'positif' }, `${argent(a.economie)}`), h('small', {}, tempsGagne(a.paiementsEnMoins, freq))) : null));
+    lignesExtras.length ? h('div', { class: 'ligne-total' }, h('strong', {}, `Cumulatif : ${argent(verseExtra(a))} remboursés`),
+      h('strong', { class: 'positif' }, `−${argent(a.economie)}`), h('small', {}, tempsGagne(a.paiementsEnMoins, freq))) : null));
 
   // Taux
   const taux = enfants(pretId, 'taux').sort((x, y) => y.date.localeCompare(x.date));
@@ -214,7 +220,7 @@ function ajouterExtra(pret, a) {
           r.paiementsEnMoins ? h('li', {}, tempsGagne(r.paiementsEnMoins, a.p.pret.frequence)) : null,
           h('li', {}, `Dernier paiement : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
           r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
-          h('li', {}, `Cumulatif après ce paiement : ${argent(a.economie + r.economie)}`)));
+          h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} économisés`)));
     };
     montant.addEventListener('input', majApercu);
     date.addEventListener('input', majApercu);
