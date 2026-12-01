@@ -68,7 +68,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v22'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v23'));
   return racine;
 }
 
@@ -88,8 +88,9 @@ export function ecranRecurrents(rafraichir) {
   racine.append(section('💵 Revenus récurrents', ...revs,
     h('button', { class: 'btn lien', onclick: () => modifierRevenu(null, rafraichir) }, '➕ Ajouter un revenu récurrent')));
 
+  const pretDe = f => E.prets.find(p => p.genre === 'pret' && !p.supprime && p.fixeId === f.id);
   const fixes = E.fixes.map(f => rangee(f.nom,
-    `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}`,
+    `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${pretDe(f) ? ` · 🔗 Prêt : ${pretDe(f).nom}` : ''}`,
     () => modifierFixe(f, rafraichir), '›', f.actif === false ? 'inactif' : ''));
   racine.append(section('📌 Dépenses fixes', ...fixes,
     h('button', { class: 'btn lien', onclick: () => modifierFixe(null, rafraichir) }, '➕ Ajouter une dépense fixe')));
