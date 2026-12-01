@@ -1,10 +1,10 @@
 // Service worker : garde l'app disponible hors ligne.
 // Change VERSION à chaque mise à jour publiée pour que les téléphones prennent la nouvelle version.
-const VERSION = 'budget-v19';
+const VERSION = 'budget-v20';
 const FICHIERS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/db.js', 'js/calc.js', 'js/etat.js', 'js/sync.js', 'js/lock.js',
-  'js/ui.js', 'js/saisie.js', 'js/reglages.js', 'js/ocr.js', 'js/defaults.js', 'js/analyse.js', 'js/qrcode.js',
+  'js/ui.js', 'js/saisie.js', 'js/reglages.js', 'js/ocr.js', 'js/defaults.js', 'js/analyse.js', 'js/qrcode.js', 'js/prets.js', 'js/prets-calc.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'
 ];
 

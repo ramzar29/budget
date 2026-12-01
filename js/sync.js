@@ -56,6 +56,8 @@ export async function synchroniser() {
     const rep = await appeler({ action: 'sync', depuis, changements });
 
     for (const t of TABLES) {
+      // Onglet inconnu du script Google (pas encore mis à jour) : on garde les données « à envoyer ».
+      if (!rep.changements || !(t in rep.changements)) continue;
       const locaux = new Map((await tous(t, true)).map(r => [r.id, r]));
       const aEcrire = [];
       // Ce qu'on a envoyé n'est plus « à envoyer », sauf si modifié pendant l'envoi.

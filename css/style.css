@@ -314,3 +314,23 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .code-qr img { width: min(260px, 80vw); height: auto; image-rendering: pixelated; background: #fff; border-radius: 8px; }
 .etapes-qr { padding-left: 20px; margin: 0 0 8px; }
 .etapes-qr li { margin-bottom: 4px; }
+
+/* --- Écon. Intérêts (v20) */
+.barre-nav.cinq { padding-top: 6px; }
+.barre-nav.cinq .fab { position: absolute; left: 50%; top: -64px; transform: translateX(-50%); margin: 0; }
+.contenu.fab-haut { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+.carte-pret { display: block; width: 100%; border: 0; text-align: left; font: inherit; color: inherit; }
+.pret-tete { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 1.05rem; }
+.deux-col .pleine { grid-column: 1 / -1; display: block; }
+.ligne-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 10px 0 4px; border-top: 1px solid var(--ligne); }
+.ligne-total small { width: 100%; text-align: right; }
+.prevision { background: var(--positif-fond); border-radius: 12px; padding: 12px 14px; }
+.prevision .gros-economie { font-size: 1.8rem; font-weight: 700; color: var(--positif); }
+.prevision ul { margin: 8px 0 0; padding-left: 18px; font-size: .9rem; }
+.tableau { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.tableau th { text-align: right; color: var(--doux); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--ligne); }
+.tableau td { text-align: right; padding: 7px 4px; border-bottom: 1px solid var(--ligne); white-space: nowrap; }
+.tableau th:first-child, .tableau td:first-child { text-align: left; }
+.tableau tbody tr { cursor: pointer; }
+.tableau tr.courant td { font-weight: 700; color: var(--accent); }
+.tableau tr.extra td { color: var(--positif); }

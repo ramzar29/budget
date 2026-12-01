@@ -51,13 +51,24 @@ export async function ecranReglages(rafraichir) {
     rangee('📤 Envoyer l\'app', 'Le lien pour l\'installer (aucun secret dedans)', () => envoyerApp()),
     rangee('🔗 Relier un autre téléphone', 'Code QR à scanner : même budget, sans ton compte Google', () => relierTelephone())));
 
+  // ---- Écon. Intérêts (propre à ce téléphone)
+  racine.append(section('💰 Écon. Intérêts',
+    rangee('Afficher l\'onglet sur ce téléphone', E.econVisible ? 'Oui' : 'Non — l\'onglet est caché', async () => {
+      E.econVisible = !E.econVisible;
+      await setMeta('econVisible', E.econVisible);
+      toast(E.econVisible ? 'Onglet Écon. Intérêts affiché ✓' : 'Onglet Écon. Intérêts caché');
+      rafraichir();
+    }, E.econVisible ? '✓' : '○'),
+    h('p', { class: 'aide' }, 'Prêts, paiements supplémentaires et intérêts économisés. Ce choix ne touche que ce téléphone ; '
+      + 'les données des prêts sont sauvegardées dans le Google Sheets (onglet Prets).')));
+
   // ---- Catégories
   racine.append(section('🗂️ Catégories',
     rangee('Catégories de dépenses', `${categoriesPar('depense').size} catégories`, () => gererCategories('depense', rafraichir)),
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v19'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v20'));
   return racine;
 }
 

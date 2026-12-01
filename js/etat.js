@@ -5,15 +5,17 @@ import { moisCourant, occurrencesAMaterialiser, normaliser, trouverCommerce, mon
 import { synchroniserBientot } from './sync.js';
 
 export const E = {
-  transactions: [], categories: [], commerces: [], fixes: [], revenus: [], reglages: {},
-  moi: '', debut: moisCourant()
+  transactions: [], categories: [], commerces: [], fixes: [], revenus: [], reglages: {}, prets: [],
+  moi: '', debut: moisCourant(), econVisible: false
 };
 
 export async function charger() {
-  const [transactions, categories, commerces, fixes, revenus, reglages] = await Promise.all([
+  const [transactions, categories, commerces, fixes, revenus, reglages, prets] = await Promise.all([
     tous('Transactions', true), tous('Categories'), tous('Commerces'), tous('DepensesFixes'),
-    tous('Revenus'), tous('Reglages')
+    tous('Revenus'), tous('Reglages'), tous('Prets')
   ]);
+  E.prets = prets;
+  E.econVisible = !!(await getMeta('econVisible'));
   E.transactions = transactions;
   E.categories = categories.sort((a, b) => (a.ordre ?? 999) - (b.ordre ?? 999));
   E.commerces = commerces;

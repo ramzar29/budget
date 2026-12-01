@@ -8,6 +8,7 @@ import { nipDefini, verifierNip, biometrieActive, biometrieDisponible, deverroui
 import { ouvrirAjout, ecranTransactions, ouvrirConfirmations, ouvrirSaisie, rechercherEntrees, listeEntrees, estFixe } from './saisie.js';
 import { ecranReglages, ecranRecurrents, choisirMoi, demanderNouveauNip, configurerSync } from './reglages.js';
 import { ouvrirPhoto } from './ocr.js';
+import { ecranEcon, ecranPret } from './prets.js';
 
 const racine = document.getElementById('app');
 const vue = { ecran: 'accueil', mois: moisCourant(), filtre: null };
@@ -136,7 +137,7 @@ const precedents = [];
 function aller(ecran, options = {}) {
   if (ecran === 'annee' && !options.mois) options = { ...options, mois: moisCourant() }; // l'onglet Année s'ouvre sur l'année en cours
   if (ecran !== vue.ecran || options.filtre) {
-    precedents.push({ ecran: vue.ecran, mois: vue.mois, filtre: vue.filtre });
+    precedents.push({ ecran: vue.ecran, mois: vue.mois, filtre: vue.filtre, pretId: vue.pretId });
     if (precedents.length > 30) precedents.shift();
   }
   Object.assign(vue, { ecran, filtre: null, recherche: null }, options); dessiner(); window.scrollTo(0, 0);
@@ -171,12 +172,19 @@ function installerRetour() {
   });
 }
 
+// Avec l'onglet Écon. Intérêts (réglage propre au téléphone) : 5 onglets, et le ＋ reste centré juste au-dessus.
 function barreNav() {
-  const item = (id, ic, txt) => h('button', { class: 'nav-item' + (vue.ecran === id ? ' actif' : ''), onclick: () => aller(id), 'aria-label': txt },
+  const item = (id, ic, txt, actif = vue.ecran === id) => h('button', { class: 'nav-item' + (actif ? ' actif' : ''), onclick: () => aller(id), 'aria-label': txt },
     h('span', { class: 'nav-ic' }, ic), h('span', {}, txt));
+  const fab = h('button', { class: 'fab', 'aria-label': 'Ajouter', onclick: () => ouvrirAjout(ouvrirPhoto) }, '＋');
+  if (E.econVisible) {
+    return h('nav', { class: 'barre-nav cinq' }, fab,
+      item('accueil', '🏠', 'Accueil'), item('transactions', '📋', 'Mouvements'),
+      item('recurrents', '🔁', 'Récurrents'), item('annee', '📅', 'Année'),
+      item('econ', '💰', 'Écon. Intérêts', vue.ecran === 'econ' || vue.ecran === 'pret'));
+  }
   return h('nav', { class: 'barre-nav' },
-    item('accueil', '🏠', 'Accueil'), item('transactions', '📋', 'Mouvements'),
-    h('button', { class: 'fab', 'aria-label': 'Ajouter', onclick: () => ouvrirAjout(ouvrirPhoto) }, '＋'),
+    item('accueil', '🏠', 'Accueil'), item('transactions', '📋', 'Mouvements'), fab,
     item('recurrents', '🔁', 'Récurrents'), item('annee', '📅', 'Année'));
 }
 
@@ -216,15 +224,18 @@ async function dessiner() {
     else if (vue.ecran === 'transactions') contenu = ecranEntrees();
     else if (vue.ecran === 'annee') contenu = ecranAnnee();
     else if (vue.ecran === 'recurrents') contenu = ecranRecurrents(dessiner);
+    else if (vue.ecran === 'econ') contenu = ecranEcon(aller);
+    else if (vue.ecran === 'pret') contenu = ecranPret(vue.pretId, aller);
     else contenu = await ecranReglages(dessiner);
 
     // Garder le curseur dans la zone de recherche si une synchro redessine l'écran pendant la frappe.
     const actif = document.activeElement && document.activeElement.id === 'recherche-texte'
       ? { debut: document.activeElement.selectionStart, fin: document.activeElement.selectionEnd } : null;
     vider(racine).append(
-      h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages' }[vue.ecran]),
+      h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Écon. Intérêts' }[vue.ecran]
+          || (vue.ecran === 'pret' ? (E.prets.find(p => p.id === vue.pretId) || {}).nom || 'Prêt' : '')),
         h('div', { class: 'entete-droite' }, indicateurSync, boutonReglages())),
-      h('main', { class: 'contenu' }, contenu),
+      h('main', { class: 'contenu' + (E.econVisible ? ' fab-haut' : '') }, contenu),
       barreNav());
     if (actif) {
       const champ = document.getElementById('recherche-texte');

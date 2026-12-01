@@ -1,7 +1,7 @@
 // Stockage local (IndexedDB). Les tables reflètent les onglets du Google Sheets.
 // Chaque enregistrement porte : id, modifieLe (ISO), supprime (bool), _sale (à envoyer).
 
-export const TABLES = ['Transactions', 'Categories', 'Commerces', 'DepensesFixes', 'Revenus', 'Reglages'];
+export const TABLES = ['Transactions', 'Categories', 'Commerces', 'DepensesFixes', 'Revenus', 'Reglages', 'Prets'];
 
 let dbPromise;
 const ecouteurs = new Set();
@@ -9,13 +9,17 @@ const ecouteurs = new Set();
 function ouvrir() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open('budget', 1);
+    const req = indexedDB.open('budget', 2); // v2 (app v20) : table Prets
     req.onupgradeneeded = () => {
       const db = req.result;
-      for (const t of TABLES) db.createObjectStore(t, { keyPath: 'id' });
-      db.createObjectStore('meta'); // réglages propres à ce téléphone (jamais synchronisés)
+      for (const t of TABLES) if (!db.objectStoreNames.contains(t)) db.createObjectStore(t, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta'); // réglages propres à ce téléphone (jamais synchronisés)
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close(); // une nouvelle version de l'app (autre onglet) doit pouvoir mettre à jour
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbPromise;

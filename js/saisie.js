@@ -7,7 +7,7 @@ import { synchroniserBientot } from './sync.js';
 
 const SEP = '¦';
 
-function selectCategorie(type, valeur, attrs = {}) {
+export function selectCategorie(type, valeur, attrs = {}) {
   const sel = h('select', attrs);
   sel.append(h('option', { value: '' }, '— Choisir —'));
   for (const [cat, sous] of categoriesPar(type)) {
@@ -26,7 +26,7 @@ function selectCategorie(type, valeur, attrs = {}) {
   }
   return sel;
 }
-const decouper = v => { const [categorie, sousCategorie = ''] = String(v || '').split(SEP); return { categorie, sousCategorie }; };
+export const decouper = v => { const [categorie, sousCategorie = ''] = String(v || '').split(SEP); return { categorie, sousCategorie }; };
 
 /**
  * Formulaire de dépense ou de revenu.
