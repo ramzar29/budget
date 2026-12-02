@@ -5,7 +5,7 @@ import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
 import { blocQuand } from './quand.js';
-import { FREQ_PRET, pretDeFixe, champsPret, sectionsPret, enregistrerPretDeFixe, retirerPret, estMarge, margeDuPaiement, fixeDuPret, resumeMarge,
+import { FREQ_PRET, pretDeFixe, champsPret, sectionsPret, enregistrerPretDeFixe, retirerPret, estMarge, margeDuPaiement, fixeDuPret, resumeMarge, zonePaiementsMarge,
   champsMarge, sectionsMarge, enregistrerMargeDeFixe, retirerMarge } from './prets.js';
 import qrcode from './qrcode.js'; // copie locale (aucun site externe : le code QR contient le jeton)
 import { definirNip, verifierNip, biometrieDisponible, biometrieActive, activerBiometrie, desactiverBiometrie } from './lock.js';
@@ -73,7 +73,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.05'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.06'));
   return racine;
 }
 
@@ -379,6 +379,16 @@ export function modifierFixe(f, rafraichir) {
     const champs = champsPret(typeActuel === 'pret' ? pret : null);
     const champsM = champsMarge(typeActuel === 'marge' ? pret : null);
     const sections = typeActuel === 'pret' ? sectionsPret(pret.id) : typeActuel === 'marge' ? sectionsMarge(pret.id) : null;
+    // Marge existante : tous ses paiements dans une seule zone bleue sous le nom (v2.06) ; sinon « Quand ? » + montant.
+    const zoneMarge = typeActuel === 'marge' ? zonePaiementsMarge(pret.id) : null;
+    const titrePaiement = h('span', { class: 'titre-bloc' }, '💸 Paiements — premier paiement');
+    const histTexte = hist.length > 1 ? h('small', { class: 'aide' }, 'Historique : ',
+      hist.map(x => x.du <= '2000-01-01' ? `${argent(x.montant)} au départ` : `${argent(x.montant)} dès le ${x.du}`).join(' · ')) : null;
+    const blocPaiement = h('div', {}, titrePaiement, zoneQuand,
+      champ('Montant par paiement', montant, 'Modifiable pour un paiement précis dans l\'écran Mouvements.'),
+      nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
+      histTexte);
+    const margeExistante = () => type.value === 'marge' && typeActuel === 'marge';
     const notePret = h('p', { class: 'aide' }, 'Après l\'enregistrement, la fiche se rouvre pour ajouter les paiements supplémentaires, changements de taux et relevés.');
     const majType = () => {
       const t = type.value;
@@ -386,16 +396,35 @@ export function modifierFixe(f, rafraichir) {
       champsM.element.style.display = t === 'marge' ? '' : 'none';
       if (sections) sections.style.display = t === typeActuel ? '' : 'none';
       notePret.style.display = t !== 'standard' && t !== typeActuel ? '' : 'none';
+      blocPaiement.style.display = margeExistante() ? 'none' : '';
+      if (zoneMarge) zoneMarge.style.display = margeExistante() ? '' : 'none';
+      blocPaiement.className = t === 'marge' && !margeExistante() ? 'zone-paiements' : '';
+      titrePaiement.style.display = t === 'marge' && !margeExistante() ? '' : 'none';
     };
     type.addEventListener('change', () => { construireQuand({ ...f, ...quand.brut() }); majType(); });
-    majType();
     const motsCles = h('input', { type: 'text', value: f.motsCles || '', placeholder: 'Ex. : hydro, hydro-quebec' });
     const actif = h('input', { type: 'checkbox', checked: f.actif !== false });
-    const histTexte = hist.length > 1 ? h('small', { class: 'aide' }, 'Historique : ',
-      hist.map(x => x.du <= '2000-01-01' ? `${argent(x.montant)} au départ` : `${argent(x.montant)} dès le ${x.du}`).join(' · ')) : null;
 
+    majType();
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
+      if (margeExistante()) {
+        // Les paiements se modifient dans leurs cartes : ici, seulement le nom, la catégorie et la marge.
+        if (!nom.value.trim() || !cat.value) return toast('Nom et catégorie requis', 'erreur');
+        const lm = champsM.lire();
+        if (lm.erreur) return toast(lm.erreur, 'erreur');
+        const [c, s] = cat.value.split(SEP);
+        const base = E.fixes.find(x => x.id === f.id) || f;
+        const rec = { ...base, nom: nom.value.trim(), categorie: c, sousCategorie: s,
+          motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked };
+        await sauver('DepensesFixes', rec);
+        E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
+        await rafraichirPrevus(rec.id);
+        await enregistrerMargeDeFixe(rec, pret, lm);
+        if (E.majInteretsMarge) await E.majInteretsMarge();
+        fermer(); rafraichir(); toast('Marge enregistrée ✓');
+        return;
+      }
       const m = lireMontant(montant.value);
       if (!nom.value.trim() || !cat.value || m === null) return toast('Nom, catégorie et montant requis', 'erreur');
       const q = quand.lire();
@@ -433,10 +462,7 @@ export function modifierFixe(f, rafraichir) {
     } },
       champ('Type', type),
       champ('Nom', nom), champ('Catégorie', cat),
-      zoneQuand,
-      champ('Montant par paiement', montant, 'Modifiable pour un paiement précis dans l\'écran Mouvements.'),
-      nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
-      histTexte,
+      blocPaiement, zoneMarge,
       champs.element, champsM.element, notePret, sections,
       champ('Mots-clés de la facture (facultatif)', motsCles, 'Si une facture contient un de ces mots, l\'app proposera de remplacer cette dépense fixe.'),
       h('label', { class: 'case' }, actif, ' Active'),

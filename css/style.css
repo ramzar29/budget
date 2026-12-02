@@ -360,3 +360,12 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .case-pret input[type=checkbox] { accent-color: var(--bleu); width: 18px; height: 18px; }
 .case-pret small { color: var(--bleu-texte); }
 .btn.bouton-bleu { border: 2px solid var(--bleu-bord); background: var(--bleu-fond); color: var(--bleu-texte); font-weight: 600; margin-top: 10px; }
+
+/* --- Zone bleue des paiements d'une marge (v2.06) */
+.zone-paiements { border: 2px solid var(--bleu-bord); background: var(--bleu-fond); color: var(--bleu-texte); border-radius: 12px; padding: 12px; margin: 4px 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.zone-paiements .titre-bloc { color: var(--bleu-texte); }
+.zone-paiements small { color: var(--bleu-texte); }
+.zone-paiements .btn.lien { color: var(--bleu-texte); font-weight: 600; text-align: left; }
+.carte-paiement { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; font: inherit; color: var(--texte);
+  background: var(--carte); border: 1px solid var(--bleu-bord); border-radius: 10px; padding: 10px 12px; }
+.carte-paiement small { display: block; color: var(--doux) !important; margin-top: 2px; }

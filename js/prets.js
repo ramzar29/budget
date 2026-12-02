@@ -676,16 +676,9 @@ export function sectionsMarge(pretId) {
     boite.replaceChildren();
     if (!pret) return;
     const a = analyse(pretId);
-    const [principal, ...autres] = fixesDeMarge(pret);
-    const descr = f => `${argent(montantFixe(f, aujourdhui()))} · ${libelleFrequence(f.frequence)}${premierPaiement(f) ? ' · dès le ' + premierPaiement(f) : ''}`;
     boite.append(
       a ? h('div', { class: 'ligne-total' }, h('span', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`),
         h('strong', { class: 'positif' }, `−${argent(a.economie)} d'intérêts`)) : null,
-      section('💸 Paiements',
-        principal ? ligne(`1. ${descr(principal)}`, 'Montant et 📅 Quand ? plus haut dans cette fiche') : null,
-        ...autres.map((f, i) => rangee(`${i + 2}. ${descr(f)}`, 'Touche pour modifier ou retirer', () => modifierPaiementMarge(pret, f, dessiner))),
-        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierPaiementMarge(pret, null, dessiner) }, '➕ Ajouter un paiement'),
-        h('p', { class: 'aide' }, 'Chaque paiement a son montant et sa fréquence, et apparaît dans Mouvements. Ex. : un virement le lundi et un le jeudi.')),
       a ? h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire') : null,
       a ? section('💸 Paiements supplémentaires', ...(a.extras.length ? [...a.extras].reverse().map(e => rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
         `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`, () => voirExtra(pret, e, dessiner))) : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])) : null,
@@ -702,13 +695,56 @@ export function sectionsMarge(pretId) {
   return boite;
 }
 
-/** Ajouter ou modifier un paiement secondaire d'une marge (dépense fixe reliée). */
-function modifierPaiementMarge(pret, f, apres) {
+/** Zone bleue « 💸 Paiements » de la fiche d'une marge : une carte par paiement + ➕ Ajouter un paiement + total (v2.06). */
+export function zonePaiementsMarge(pretId) {
+  const boite = h('div', { class: 'zone-paiements' });
+  const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  const prochain = f => {
+    const auj = aujourdhui();
+    for (let m = moisCourant(), i = 0; i < 24; m = decalerMois(m, 1), i++) { const d = datesFixe(f, m).find(x => x >= auj); if (d) return d; }
+    return null;
+  };
+  const dessiner = () => {
+    const pret = E.prets.find(r => r.id === pretId && !r.supprime);
+    boite.replaceChildren();
+    if (!pret) return;
+    const fixes = fixesDeMarge(pret);
+    const cartes = fixes.map((f, i) => {
+      const p = prochain(f), premier = premierPaiement(f);
+      const jour = ['hebdo', '2sem'].includes(f.frequence) && premier ? JOURS[new Date(premier + 'T12:00').getDay()] + ' · ' : '';
+      return h('button', { type: 'button', class: 'carte-paiement', onclick: () => modifierPaiementMarge(pret, f, dessiner, i === 0) },
+        h('span', {}, h('strong', {}, argent(montantFixe(f, aujourdhui()))), ' ' + libelleFrequence(f.frequence).toLowerCase(),
+          h('small', {}, jour + (p ? 'prochain : ' + dateCourte(p) : 'aucun à venir'))),
+        h('span', { class: 'chevron' }, '›'));
+    });
+    // Total : même fréquence → « par semaine » ; sinon moyenne par mois sur les 12 prochains mois.
+    const freqs = new Set(fixes.map(f => f.frequence));
+    let total = '';
+    if (fixes.length > 1) {
+      const NOMS = { hebdo: 'par semaine', '2sem': 'aux 2 semaines', mensuel: 'par mois' };
+      if (freqs.size === 1 && NOMS[fixes[0].frequence]) total = `Total : ${argent(fixes.reduce((s, f) => s + montantFixe(f, aujourdhui()), 0))} ${NOMS[fixes[0].frequence]}`;
+      else {
+        let somme = 0;
+        for (let m = moisCourant(), i = 0; i < 12; m = decalerMois(m, 1), i++) for (const f of fixes) for (const d of datesFixe(f, m)) somme += montantFixe(f, d);
+        total = `Total : ≈ ${argent(somme / 12)} par mois`;
+      }
+    }
+    boite.append(h('span', { class: 'titre-bloc' }, '💸 Paiements'), ...cartes,
+      h('button', { type: 'button', class: 'btn lien', onclick: () => modifierPaiementMarge(pret, null, dessiner) }, '➕ Ajouter un paiement'),
+      total ? h('small', {}, total) : null,
+      h('small', {}, 'Chaque paiement apparaît dans Mouvements. Touche une carte pour changer son montant ou sa fréquence.'));
+  };
+  dessiner();
+  return boite;
+}
+
+/** Ajouter ou modifier un paiement d'une marge (dépense fixe reliée). Le premier ne peut pas être retiré. */
+function modifierPaiementMarge(pret, f, apres, premier = false) {
   const nouveau = !f;
   const principal = fixeDuPret(pret);
   f = f || { id: uuid(), nom: pret.nom, categorie: principal ? principal.categorie : 'Finances', sousCategorie: principal ? principal.sousCategorie : '',
     montant: '', frequence: 'hebdo', moisPaiement: '', motsCles: '', actif: true, dateReference: '', historique: '[]', jourOuvrable: '' };
-  feuille(nouveau ? '➕ Ajouter un paiement' : 'Paiement de la marge', (corps, fermer) => {
+  feuille(nouveau ? '➕ Ajouter un paiement' : premier ? 'Premier paiement de la marge' : 'Paiement de la marge', (corps, fermer) => {
     const hist = historiqueDe(f);
     const montant = champMontant(nouveau ? '' : montantFixe(f, aujourdhui()));
     const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
@@ -738,7 +774,7 @@ function modifierPaiementMarge(pret, f, apres) {
       champ('Montant par paiement', montant),
       nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
       h('div', { class: 'rangee-boutons' },
-        nouveau ? null : h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+        nouveau || premier ? null : h('button', { type: 'button', class: 'btn danger', onclick: async () => {
           if (!await confirmer('Retirer ce paiement ? Les paiements déjà passés restent dans Mouvements.', { oui: 'Retirer', danger: true })) return;
           await supprimer('DepensesFixes', f.id);
           E.fixes = E.fixes.filter(x => x.id !== f.id);
