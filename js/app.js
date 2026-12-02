@@ -132,23 +132,19 @@ async function ecranVerrou() {
 }
 
 // ------------------------------------------------------------------ navigation
-// Écrans visités, pour que le bouton « retour » du téléphone revienne en arrière.
-const precedents = [];
 function aller(ecran, options = {}) {
   if (ecran === 'annee' && !options.mois) options = { ...options, mois: moisCourant() }; // l'onglet Année s'ouvre sur l'année en cours
-  if (ecran !== vue.ecran || options.filtre) {
-    precedents.push({ ecran: vue.ecran, mois: vue.mois, filtre: vue.filtre, pretId: vue.pretId });
-    if (precedents.length > 30) precedents.shift();
-  }
   Object.assign(vue, { ecran, filtre: null, recherche: null }, options); dessiner(); window.scrollTo(0, 0);
 }
+// Page principale d'une sous-page (pour le bouton retour).
+const PARENTS = { pret: 'econ' };
 
 /**
  * Bouton « retour » d'Android : sans historique, il ferme l'app. On garde donc une page « tampon »
- * dans l'historique du navigateur. Chaque retour est intercepté :
- * 1) ferme la fenêtre ouverte (formulaire, photo…) ; 2) sinon ferme la recherche ;
- * 3) sinon revient à l'écran précédent ; 4) sinon revient à l'Accueil ;
- * 5) sur l'Accueil : « Appuie encore sur retour pour quitter ».
+ * dans l'historique du navigateur. Chaque retour remonte d'un niveau (v2.00) :
+ * 1) ferme la fenêtre ouverte (formulaire, photo…) ; 2) sinon ferme la recherche ou le filtre ;
+ * 3) sinon une sous-page (un prêt) revient à sa page principale ; 4) sinon un onglet revient à l'Accueil ;
+ * 5) l'Accueil d'un autre mois revient au mois courant ; 6) sur l'Accueil : « Appuie encore sur retour pour quitter ».
  */
 let pretAQuitter = false;
 function installerRetour() {
@@ -159,8 +155,10 @@ function installerRetour() {
     if (pretAQuitter) { history.back(); return; } // page plus ancienne (après un rechargement) : on continue de reculer
     if (fermerDerniere()) { /* fenêtre fermée */ }
     else if (vue.recherche) { vue.recherche = null; dessiner(); }
-    else if (precedents.length) { Object.assign(vue, precedents.pop(), { recherche: null }); dessiner(); window.scrollTo(0, 0); }
-    else if (vue.ecran !== 'accueil') { Object.assign(vue, { ecran: 'accueil', filtre: null, recherche: null }); dessiner(); window.scrollTo(0, 0); }
+    else if (vue.filtre) { vue.filtre = null; dessiner(); }
+    else if (PARENTS[vue.ecran]) { vue.ecran = PARENTS[vue.ecran]; dessiner(); window.scrollTo(0, 0); }
+    else if (vue.ecran !== 'accueil') { Object.assign(vue, { ecran: 'accueil', mois: moisCourant(), filtre: null, recherche: null }); dessiner(); window.scrollTo(0, 0); }
+    else if (vue.mois !== moisCourant()) { vue.mois = moisCourant(); dessiner(); window.scrollTo(0, 0); }
     else {
       // Accueil : on reste sur la page de base, donc le prochain « retour » ferme l'app.
       pretAQuitter = true;

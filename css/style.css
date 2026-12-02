@@ -334,3 +334,8 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .tableau tbody tr { cursor: pointer; }
 .tableau tr.courant td { font-weight: 700; color: var(--accent); }
 .tableau tr.extra td { color: var(--positif); }
+
+/* --- Bloc « Quand ? » (v2.00) */
+.bloc-quand { border: 1px solid var(--ligne); border-radius: 12px; padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 12px; }
+.bloc-quand .titre-bloc { font-weight: 700; }
+.apercu-dates { margin: 0 0 6px; font-size: .88rem; color: var(--doux); }

@@ -2,13 +2,13 @@
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
 import { E, categoriesPar, icone, reglage, rafraichirPrevus, utilisateurs, epicerie } from './etat.js';
 import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
-import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, versDate } from './calc.js';
+import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
+import { blocQuand } from './quand.js';
 import qrcode from './qrcode.js'; // copie locale (aucun site externe : le code QR contient le jeton)
 import { definirNip, verifierNip, biometrieDisponible, biometrieActive, activerBiometrie, desactiverBiometrie } from './lock.js';
 
 const SEP = '¦';
-const FREQ_REVENUS = { hebdo: 'Chaque semaine', '2sem': 'Aux 2 semaines', mensuel: 'Chaque mois', annuel: 'Une fois par année' };
 const NOMS_MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
 function section(titre, ...contenu) {
@@ -71,7 +71,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v24'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.00'));
   return racine;
 }
 
@@ -85,14 +85,14 @@ export function ecranRecurrents(rafraichir) {
       ? `${argent(ep.montant)} par ${ep.frequence}${ep.frequence === 'semaine' ? ` · ≈ ${argent(epicerieDuMois(ep, moisCourant()))} ce mois` : ''}`
       : 'Aucun — touche pour en ajouter un', () => modifierEpicerie(rafraichir))));
 
-  const revs = E.revenus.map(r => rangee(r.nom,
-    `${FREQ_REVENUS[r.frequence] || ''} · ${argent(montantA(r, aujourdhui()))}${r.personne ? ' · ' + r.personne : ''}${r.actif === false ? ' · inactif' : ''}`,
+  const revs = E.revenus.map(r => rangee(r.nom + marqueOuvrable(r),
+    `${libelleFrequence(r.frequence)} · ${argent(montantA(r, aujourdhui()))}${r.personne ? ' · ' + r.personne : ''}${r.actif === false ? ' · inactif' : ''}`,
     () => modifierRevenu(r, rafraichir), '›', r.actif === false ? 'inactif' : ''));
   racine.append(section('💵 Revenus récurrents', ...revs,
     h('button', { class: 'btn lien', onclick: () => modifierRevenu(null, rafraichir) }, '➕ Ajouter un revenu récurrent')));
 
   const pretDe = f => E.prets.find(p => p.genre === 'pret' && !p.supprime && p.fixeId === f.id);
-  const fixes = E.fixes.map(f => rangee(f.nom + (reporteOuvrable(f) ? ' ↪' : ''),
+  const fixes = E.fixes.map(f => rangee(f.nom + marqueOuvrable(f),
     `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${pretDe(f) ? ` · 🔗 Prêt : ${pretDe(f).nom}` : ''}`,
     () => modifierFixe(f, rafraichir), '›', f.actif === false ? 'inactif' : ''));
   racine.append(section('📌 Dépenses fixes', ...fixes,
@@ -274,13 +274,13 @@ export function configurerSync(rafraichir) {
 // ------------------------------------------------------------------ Revenus récurrents
 function modifierRevenu(r, rafraichir) {
   const nouveau = !r;
-  r = r || { id: uuid(), nom: '', personne: E.moi, frequence: 'hebdo', dateReference: '', categorie: 'Salaire', sousCategorie: 'Paie', montant: '', historique: '[]', actif: true };
+  r = r || { id: uuid(), nom: '', personne: E.moi, frequence: '2sem', dateReference: '', moisPaiement: '', jourOuvrable: '',
+    categorie: 'Salaire', sousCategorie: 'Paie', montant: '', historique: '[]', actif: true };
   feuille(nouveau ? 'Nouveau revenu récurrent' : r.nom, (corps, fermer) => {
     const nom = h('input', { type: 'text', value: r.nom, placeholder: 'Ex. : Paie Samuel, Allocations' });
     const personne = h('select', {}, h('option', { value: '' }, 'Commun (tout le monde)'),
       ...utilisateurs().map(u => h('option', { value: u, selected: u === r.personne }, u)));
-    const freq = h('select', {}, ...Object.entries(FREQ_REVENUS).map(([k, v]) => h('option', { value: k, selected: k === r.frequence }, v)));
-    const ref = h('input', { type: 'date', value: r.dateReference || '' });
+    const quand = blocQuand(r, { titrePremier: 'Date d\'un versement', aidePremier: 'Ex. : la première paie de l\'année. Les suivantes sont calculées à partir d\'elle.' });
     const cat = h('select', {});
     for (const [c, sous] of categoriesPar('revenu')) {
       const g = h('optgroup', { label: c });
@@ -298,15 +298,18 @@ function modifierRevenu(r, rafraichir) {
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
       const m = lireMontant(montant.value);
-      if (!nom.value.trim() || m === null || !ref.value) return toast('Nom, date et montant requis', 'erreur');
+      if (!nom.value.trim() || m === null) return toast('Nom et montant requis', 'erreur');
+      const q = quand.lire();
+      if (q.erreur) return toast(q.erreur, 'erreur');
+      const debutHist = q.dateReference || datesChoisies(q)[0] || '2000-01-01';
       let h2 = hist;
-      if (nouveau || !h2.length) h2 = [{ du: ref.value, montant: m }];
+      if (nouveau || !h2.length) h2 = [{ du: debutHist, montant: m }];
       else if (m !== montantA(r, aPartirDu.value)) {
         h2 = h2.filter(x => x.du < aPartirDu.value).concat([{ du: aPartirDu.value, montant: m }]);
-        if (!h2.some(x => x.du <= ref.value)) h2.unshift({ du: ref.value, montant: hist[0].montant });
+        if (!h2.some(x => x.du <= debutHist)) h2.unshift({ du: debutHist, montant: hist[0].montant });
       }
       const [c, s] = cat.value.split(SEP);
-      const rec = { ...r, nom: nom.value.trim(), personne: personne.value, frequence: freq.value, dateReference: ref.value,
+      const rec = { ...r, nom: nom.value.trim(), personne: personne.value, ...q,
         categorie: c, sousCategorie: s, montant: h2[h2.length - 1].montant, historique: JSON.stringify(h2), actif: actif.checked };
       await sauver('Revenus', rec);
       E.revenus = E.revenus.filter(x => x.id !== rec.id).concat(rec);
@@ -315,8 +318,7 @@ function modifierRevenu(r, rafraichir) {
     } },
       champ('Nom', nom),
       champ('Personne', personne, 'La confirmation de chaque paie apparaît seulement sur le téléphone de cette personne.'),
-      champ('Fréquence', freq),
-      champ('Date d\'un versement connu', ref, 'Ex. : la première paie de l\'année. Les suivantes sont calculées à partir d\'elle.'),
+      quand.element,
       champ('Catégorie', cat),
       champ('Montant net par versement', montant),
       nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les versements avant cette date gardent l\'ancien montant.'),
@@ -337,7 +339,8 @@ function modifierRevenu(r, rafraichir) {
 // ------------------------------------------------------------------ Dépenses fixes
 function modifierFixe(f, rafraichir) {
   const nouveau = !f;
-  f = f || { id: uuid(), nom: '', categorie: '', sousCategorie: '', montant: '', frequence: 'mensuel', moisPaiement: '', motsCles: '', actif: true, dateReference: '', historique: '[]' };
+  f = f || { id: uuid(), nom: '', categorie: '', sousCategorie: '', montant: '', frequence: 'mensuel', moisPaiement: '', motsCles: '', actif: true,
+    dateReference: '', historique: '[]', jourOuvrable: '' };
   feuille(nouveau ? 'Nouvelle dépense fixe' : f.nom, (corps, fermer) => {
     const hist = historiqueDe(f);
     const montantActuel = nouveau ? '' : montantFixe(f, aujourdhui());
@@ -350,75 +353,9 @@ function modifierFixe(f, rafraichir) {
     }
     const montant = champMontant(montantActuel);
     const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
-
-    // Fréquence (« Tous les X… » = perso:X:unité)
-    const estPerso = String(f.frequence).startsWith('perso:');
-    const freq = h('select', { onchange: () => majZones() }, ...Object.entries(FREQUENCES_FIXES).map(([k, v]) =>
-      h('option', { value: k, selected: estPerso ? k === 'perso' : k === f.frequence }, v)));
-    const ivPerso = estPerso ? intervalle(f.frequence) : { n: 2, unite: 'semaines' };
-    const nbPerso = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 365, step: 1, value: String(ivPerso.n), class: 'nb-perso' });
-    const tousLes = h('span', {});
-    const unitePerso = h('select', { onchange: () => majTousLes() }, ...Object.entries(UNITES).map(([k, [, , nomListe]]) =>
-      h('option', { value: k, selected: k === ivPerso.unite }, nomListe)));
-    const majTousLes = () => { tousLes.textContent = unitePerso.value === 'semaines' ? 'Toutes les' : 'Tous les'; };
-    majTousLes();
-    const zonePerso = h('div', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Délai personnalisé'),
-      h('div', { class: 'rangee-perso' }, tousLes, nbPerso, unitePerso),
-      h('small', { class: 'aide' }, 'Ex. : tous les 10 jours, toutes les 3 semaines, tous les 6 mois, tous les 2 ans.'));
-
-    // Date du premier paiement (calendrier). Anciennes données sans date : premier paiement depuis le début du suivi.
-    let premier = premierPaiement(f) || '';
-    if (!premier && !nouveau) {
-      for (let m = E.debut, i = 0; i < 24 && !premier; m = decalerMois(m, 1), i++) premier = datesFixe(f, m)[0] || '';
-    }
-    const datePremier = h('input', { type: 'date', value: premier });
-    const zonePremier = champ('Date du premier paiement', datePremier,
-      'Le premier paiement compte à cette date ; les suivants sont calculés à partir d\'elle (même jour du mois). Si un mois est plus court, le dernier jour du mois est utilisé.');
-
-    // Versements : par mois cochés, ou par dates précises.
-    const datesListe = datesChoisies(f);
-    let modeDates = f.frequence === 'versements' && datesListe.length > 0;
-    const moisChoisis = new Set(moisDuFixe(f));
-    const grilleMois = h('div', { class: 'grille-mois' }, ...NOMS_MOIS.map((n, i) => {
-      const cb = h('input', { type: 'checkbox', checked: moisChoisis.has(i + 1), onchange: () => cb.checked ? moisChoisis.add(i + 1) : moisChoisis.delete(i + 1) });
-      return h('label', {}, cb, n);
-    }));
-    const zoneMois = champ('Mois de paiement', grilleMois, 'Coche les mois. Le jour vient de la date du premier paiement.');
-    const nouvelleDate = h('input', { type: 'date' });
-    const pucesDates = h('div', { class: 'puces' });
-    function dessinerDates() {
-      pucesDates.replaceChildren(...datesListe.map(d => h('span', { class: 'puce' }, d,
-        h('button', { type: 'button', 'aria-label': 'Retirer ' + d, onclick: () => { datesListe.splice(datesListe.indexOf(d), 1); dessinerDates(); } }, '✕'))));
-      if (!datesListe.length) pucesDates.append(h('small', { class: 'aide' }, 'Aucune date pour l\'instant.'));
-    }
-    dessinerDates();
-    const zoneDates = h('div', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Dates de paiement'),
-      h('div', { class: 'rangee-perso' }, nouvelleDate,
-        h('button', { type: 'button', class: 'btn secondaire petit', onclick: () => {
-          if (!nouvelleDate.value) return toast('Choisis une date dans le calendrier', 'erreur');
-          if (!datesListe.includes(nouvelleDate.value)) { datesListe.push(nouvelleDate.value); datesListe.sort(); }
-          nouvelleDate.value = ''; dessinerDates();
-        } }, '➕ Ajouter')),
-      pucesDates);
-    const choixMode = (valeur, texte) => h('label', { class: 'case' },
-      h('input', { type: 'radio', name: 'mode-versements-' + f.id, checked: modeDates === valeur, onchange: () => { modeDates = valeur; majZones(); } }), texte);
-    const zoneMode = h('div', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Choisir par'),
-      h('div', { class: 'rangee-perso' }, choixMode(false, 'Mois'), choixMode(true, 'Dates précises (calendrier)')));
-
-    function majZones() {
-      const v = freq.value === 'versements';
-      zonePerso.style.display = freq.value === 'perso' ? '' : 'none';
-      zoneMode.style.display = v ? '' : 'none';
-      zoneMois.style.display = v && !modeDates ? '' : 'none';
-      zoneDates.style.display = v && modeDates ? '' : 'none';
-      zonePremier.style.display = v && modeDates ? 'none' : '';
-    }
-    majZones();
-    const frequenceChoisie = () => freq.value === 'perso'
-      ? `perso:${Math.max(1, parseInt(nbPerso.value, 10) || 1)}:${unitePerso.value}` : freq.value;
+    const quand = blocQuand(f);
     const motsCles = h('input', { type: 'text', value: f.motsCles || '', placeholder: 'Ex. : hydro, hydro-quebec' });
     const actif = h('input', { type: 'checkbox', checked: f.actif !== false });
-    const ouvrable = h('input', { type: 'checkbox', checked: reporteOuvrable(f) });
     const histTexte = hist.length > 1 ? h('small', { class: 'aide' }, 'Historique : ',
       hist.map(x => x.du <= '2000-01-01' ? `${argent(x.montant)} au départ` : `${argent(x.montant)} dès le ${x.du}`).join(' · ')) : null;
 
@@ -426,33 +363,25 @@ function modifierFixe(f, rafraichir) {
       e.preventDefault();
       const m = lireMontant(montant.value);
       if (!nom.value.trim() || !cat.value || m === null) return toast('Nom, catégorie et montant requis', 'erreur');
-      const versements = freq.value === 'versements';
-      if (freq.value === 'perso' && !(parseInt(nbPerso.value, 10) >= 1)) return toast('Délai personnalisé : un nombre de 1 ou plus', 'erreur');
-      if (versements && modeDates && !datesListe.length) return toast('Ajoute au moins une date', 'erreur');
-      if (versements && !modeDates && !moisChoisis.size) return toast('Coche au moins un mois', 'erreur');
-      if (!(versements && modeDates) && !datePremier.value) return toast('Choisis la date du premier paiement', 'erreur');
+      const q = quand.lire();
+      if (q.erreur) return toast(q.erreur, 'erreur');
       if (!nouveau && !aPartirDu.value) return toast('Choisis à partir de quand le montant s\'applique', 'erreur');
-      const frequence = frequenceChoisie();
       // Historique des montants : les paiements avant « à partir du » gardent l'ancien montant.
       let h2 = hist.length ? hist : [{ du: '2000-01-01', montant: nouveau ? m : (Number(f.montant) || 0) }];
-      if (!nouveau && m !== montantFixe({ ...f, historique: h2, frequence }, aPartirDu.value)) {
+      if (!nouveau && m !== montantFixe({ ...f, historique: h2, frequence: q.frequence }, aPartirDu.value)) {
         h2 = h2.filter(x => x.du < aPartirDu.value).concat([{ du: aPartirDu.value, montant: m }]);
         if (!h2.length || h2[0].du > '2000-01-01') h2.unshift({ du: '2000-01-01', montant: hist.length ? hist[0].montant : (Number(f.montant) || 0) });
       }
       const [c, s] = cat.value.split(SEP);
-      const rec = { ...f, nom: nom.value.trim(), categorie: c, sousCategorie: s, montant: h2[h2.length - 1].montant, frequence,
-        moisPaiement: !versements ? '' : modeDates ? datesListe.join(',') : [...moisChoisis].sort((a, b) => a - b).join(','),
-        dateReference: versements && modeDates ? '' : datePremier.value, historique: JSON.stringify(h2),
-        motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked, jourOuvrable: ouvrable.checked };
+      const rec = { ...f, nom: nom.value.trim(), categorie: c, sousCategorie: s, montant: h2[h2.length - 1].montant, ...q,
+        historique: JSON.stringify(h2), motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked };
       await sauver('DepensesFixes', rec);
       E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
       await rafraichirPrevus(rec.id);
       fermer(); rafraichir(); toast('Dépense fixe enregistrée ✓');
     } },
       champ('Nom', nom), champ('Catégorie', cat),
-      champ('Fréquence', freq), zonePerso, zoneMode, zonePremier, zoneMois, zoneDates,
-      h('label', { class: 'case' }, ouvrable, ' ↪ Reporter au jour ouvrable suivant'),
-      h('small', { class: 'aide' }, 'Si le paiement tombe une fin de semaine ou un jour férié (Réglages › Jours fériés), il passe au jour ouvrable suivant.'),
+      quand.element,
       champ('Montant par paiement', montant, 'Modifiable pour un paiement précis dans l\'écran Mouvements.'),
       nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
       histTexte,
@@ -572,7 +501,7 @@ function sectionFeries(rafraichir) {
   });
   return section('📅 Jours fériés', ...autos, ...ajouts,
     h('button', { class: 'btn lien', onclick: () => modifierFerie(null, cfg, rafraichir) }, '➕ Ajouter un jour férié'),
-    h('p', { class: 'aide' }, 'Utilisés par les dépenses fixes « Reporter au jour ouvrable suivant ». Touche un jour automatique pour le '
+    h('p', { class: 'aide' }, 'Utilisés par le report au jour ouvrable (dépenses fixes, revenus, prêts). Touche un jour automatique pour le '
       + 'désactiver. Un jour férié qui tombe la fin de semaine est congé le jour ouvrable suivant. Liste partagée par la synchro.'));
 }
 

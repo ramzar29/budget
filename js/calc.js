@@ -36,41 +36,11 @@ export function montantA(rev, date) {
 
 export const periodique = freq => freq === 'hebdo' || freq === '2sem';
 
-/** Dates d'un paiement aux 7 ou 14 jours (à partir d'une date connue) dans un mois donné. */
-function datesPeriodiques(dateReference, frequence, moisTxt) {
-  const ref = versDate(dateReference);
-  const debut = versDate(moisTxt + '-01');
-  const fin = finDuMois(moisTxt);
-  const pas = frequence === 'hebdo' ? 7 : 14;
-  const dates = [];
-  const d = new Date(ref);
-  if (d < debut) {
-    const jours = Math.round((debut - d) / 86400000);
-    d.setDate(d.getDate() + Math.ceil(jours / pas) * pas);
-  } else if (d > fin) return dates; // la date connue est le premier paiement
-  while (d <= fin) { if (d >= debut) dates.push(ymd(d)); d.setDate(d.getDate() + pas); }
-  return dates;
-}
-
-/** Dates de versement d'un revenu récurrent dans un mois donné. */
+/** Dates de versement d'un revenu récurrent dans un mois donné (même calcul que les dépenses fixes, v2.00). */
 export function datesRevenu(rev, moisTxt) {
-  if (!rev.dateReference || rev.actif === false) return [];
-  const ref = versDate(rev.dateReference);
-  const fin = finDuMois(moisTxt);
-  const dates = [];
-  if (periodique(rev.frequence)) {
-    return datesPeriodiques(rev.dateReference, rev.frequence, moisTxt);
-  } else if (rev.frequence === 'mensuel') {
-    if (ym(ref) <= moisTxt) {
-      const jour = Math.min(ref.getDate(), fin.getDate());
-      dates.push(`${moisTxt}-${pad(jour)}`);
-    }
-  } else if (rev.frequence === 'annuel') {
-    if (ym(ref) <= moisTxt && pad(ref.getMonth() + 1) === moisTxt.slice(5, 7)) {
-      dates.push(`${moisTxt}-${pad(Math.min(ref.getDate(), fin.getDate()))}`);
-    }
-  }
-  return dates;
+  if (rev.actif === false) return [];
+  if (!rev.dateReference && !(rev.frequence === 'versements' && datesChoisies(rev).length)) return [];
+  return datesFixe(rev, moisTxt);
 }
 
 // ---------- dépenses fixes
@@ -194,18 +164,30 @@ export function jourOuvrable(s, sens = 1) {
   while (finDeSemaine(d) || feriesDe(d.getFullYear()).has(ymd(d))) d = plusJours(d, sens);
   return ymd(d);
 }
-export const reporteOuvrable = f => f.jourOuvrable === true || String(f.jourOuvrable).toUpperCase() === 'TRUE';
+/** Report au jour ouvrable : 'suivant', 'precedent' ou '' (aucun). Ancien format : vrai = suivant. */
+export function modeOuvrable(f) {
+  const v = f.jourOuvrable;
+  if (v === true) return 'suivant';
+  const s = String(v ?? '').trim().toLowerCase();
+  return s === 'true' || s === 'suivant' ? 'suivant' : s === 'precedent' ? 'precedent' : '';
+}
+export const reporteOuvrable = f => modeOuvrable(f) !== '';
+export const MODES_OUVRABLE = { '': 'Aucun report', suivant: '↪ Jour ouvrable suivant', precedent: '↩ Jour ouvrable précédent' };
+export const marqueOuvrable = f => ({ suivant: ' ↪', precedent: ' ↩' })[modeOuvrable(f)] || '';
 
 /**
  * Dates de paiement d'une dépense fixe dans un mois. Rien avant la date du premier paiement.
- * Avec « Reporter au jour ouvrable suivant » : un paiement identifié par mois (mensuel…) reste dans son mois
- * (jour ouvrable précédent si le report le ferait sortir du mois) ; un paiement par date (hebdo…) peut passer au mois suivant.
+ * Avec le report au jour ouvrable (suivant ou précédent) : un paiement identifié par mois (mensuel…) reste dans son mois
+ * (report dans l'autre sens s'il en sortirait) ; un paiement par date (hebdo…) peut changer de mois.
  */
 export function datesFixe(f, moisTxt) {
-  if (!reporteOuvrable(f)) return datesFixeBrut(f, moisTxt);
-  if (!parDate(f)) return datesFixeBrut(f, moisTxt).map(d => { const s = jourOuvrable(d); return s.startsWith(moisTxt + '-') ? s : jourOuvrable(d, -1); });
-  const dates = [...datesFixeBrut(f, decalerMois(moisTxt, -1)), ...datesFixeBrut(f, moisTxt)].map(d => jourOuvrable(d));
-  return [...new Set(dates)].filter(d => d.startsWith(moisTxt + '-'));
+  const mode = modeOuvrable(f);
+  if (!mode) return datesFixeBrut(f, moisTxt);
+  const sens = mode === 'precedent' ? -1 : 1;
+  const dans = d => d.startsWith(moisTxt + '-');
+  if (!parDate(f)) return datesFixeBrut(f, moisTxt).map(d => { const s = jourOuvrable(d, sens); return dans(s) ? s : jourOuvrable(d, -sens); });
+  const dates = [-1, 0, 1].flatMap(k => datesFixeBrut(f, decalerMois(moisTxt, k))).map(d => jourOuvrable(d, sens));
+  return [...new Set(dates)].filter(dans).sort();
 }
 
 function datesFixeBrut(f, moisTxt) {
