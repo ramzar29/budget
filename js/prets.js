@@ -1,18 +1,21 @@
-// Onglet « Écon. Intérêts » : prêts (hypothèque, prêt lié…), paiements supplémentaires et intérêts économisés.
-// Le calcul est dans prets-calc.js. Chaque paiement supplémentaire peut aussi créer une dépense dans le budget.
+// Prêts détaillés (hypothèque, prêt lié…) : paiements supplémentaires et intérêts économisés. Le calcul est dans prets-calc.js.
+// v2.01 : un prêt se crée et se modifie dans la fiche de sa dépense fixe (Récurrents, type « Prêt détaillé ») ;
+// l'onglet « Écon. Intérêts » est en lecture seule (+ simulateur). Un paiement supplémentaire s'entre dans la fiche
+// ou avec le ＋ (dépense dans la catégorie du prêt → « C'est un paiement supplémentaire ? »).
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
 import { E, rafraichirPrevus } from './etat.js';
 import { sauver, supprimer, uuid } from './db.js';
-import { argent, aujourdhui, montantFixe, historiqueDe } from './calc.js';
+import { argent, aujourdhui, montantFixe } from './calc.js';
 import { synchroniserBientot } from './sync.js';
-import { selectCategorie, decouper } from './saisie.js';
+import { modifierFixe } from './reglages.js';
 import { analyser, apercu, soldeCalcule, depuisJour, versJour, valide, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
 
 const SEP = '¦';
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
-const dateLongue = iso => `${+iso.slice(8, 10)} ${MOIS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
-const dateCourte = iso => `${+iso.slice(8, 10)} ${MOIS_COURTS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+const jourFr = iso => (+iso.slice(8, 10) === 1 ? "1er" : +iso.slice(8, 10));
+const dateLongue = iso => `${jourFr(iso)} ${MOIS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+const dateCourte = iso => `${jourFr(iso)} ${MOIS_COURTS[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
 const pourcent = t => String(Number(t)).replace('.', ',') + ' %';
 /** « 4,515 » ou « 4.515 % » → 4.515 (lireMontant arrondirait au cent). */
 const lireTaux = txt => { const n = Number(String(txt || '').replace(/\s|%/g, '').replace(',', '.')); return String(txt || '').trim() && !isNaN(n) ? n : null; };
@@ -22,7 +25,7 @@ function section(titre, ...contenu) {
   return h('section', { class: 'carte reglage' }, h('h3', {}, titre), ...contenu);
 }
 function rangee(texte, detail, onclick, droite = '›') {
-  return h('button', { class: 'rangee', onclick }, h('span', {}, h('strong', {}, texte), detail ? h('small', {}, detail) : null), h('span', { class: 'chevron' }, droite));
+  return h('button', { type: 'button', class: 'rangee', onclick }, h('span', {}, h('strong', {}, texte), detail ? h('small', {}, detail) : null), h('span', { class: 'chevron' }, droite));
 }
 
 export const pretsListe = () => E.prets.filter(r => r.genre === 'pret' && !r.supprime).sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr'));
@@ -31,7 +34,9 @@ const enfants = (pretId, genre) => E.prets.filter(r => r.pretId === pretId && r.
 // Analyse gardée en mémoire tant que les données du prêt ne changent pas (l'écran se redessine souvent).
 const memo = new Map();
 function analyse(pretId, detail = true) {
-  const recs = E.prets.filter(r => r.id === pretId || r.pretId === pretId);
+  // Un paiement supplémentaire dont la dépense a été supprimée dans Mouvements ne compte plus.
+  const txSupprimee = id => { const t = E.transactions.find(x => x.id === id); return !!t && !!t.supprime; };
+  const recs = E.prets.filter(r => (r.id === pretId || r.pretId === pretId) && !(r.genre === 'extra' && r.transactionId && txSupprimee(r.transactionId)));
   const cle = aujourdhui() + '|' + detail + '|' + recs.map(r => r.id + r.modifieLe + r.supprime).join();
   const m = memo.get(pretId);
   if (m && m.cle === cle) return m.a;
@@ -62,16 +67,21 @@ function ecartFinPrevue(a) {
 const verseExtra = a => Math.round(a.p.extras.reduce((s, e) => s + e.montant, 0) * 100) / 100;
 const finTexte = a => a.complet.finJamais ? 'jamais (le paiement ne couvre pas les intérêts)' : dateLongue(depuisJour(a.complet.fin));
 
-// ------------------------------------------------------------------ liste des prêts
+// ------------------------------------------------------------------ liste des prêts (lecture seule)
+/** Ligne d'information (non cliquable). */
+function ligne(texte, detail) {
+  return h('div', { class: 'rangee statique' }, h('span', {}, h('strong', {}, texte), detail ? h('small', {}, detail) : null));
+}
+
 export function ecranEcon(aller) {
   const racine = h('div', {});
   const prets = pretsListe();
   if (!prets.length) {
     racine.append(h('section', { class: 'carte' },
       h('h3', {}, 'Calcule tes intérêts économisés'),
-      h('p', { class: 'aide' }, 'Ajoute ton hypothèque ou un autre prêt. À chaque paiement supplémentaire, tu verras avant '
-        + 'd\'enregistrer combien d\'intérêts tu économises et combien de temps tu gagnes.'),
-      h('button', { class: 'btn primaire large', onclick: () => modifierPret(null, aller) }, '➕ Ajouter un prêt')));
+      h('p', { class: 'aide' }, 'Pour suivre un prêt : Récurrents › touche la dépense fixe de ton prêt (ou ➕ Ajouter une dépense fixe) › '
+        + 'Type : « Prêt détaillé ». Ensuite, chaque paiement supplémentaire montre combien d\'intérêts tu économises.'),
+      h('button', { class: 'btn primaire large', onclick: () => aller('recurrents') }, '🔁 Aller dans Récurrents')));
     return racine;
   }
   const analyses = prets.map(p => ({ pret: p, a: analyse(p.id, false) }));
@@ -91,21 +101,27 @@ export function ecranEcon(aller) {
         h('div', { class: 'pleine' }, h('small', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`), h('br'),
           h('small', {}, 'Dernier paiement : ', finTexte(a)),
           ecart ? h('small', { class: ecart.classe }, ' · ' + ecart.texte) : null))
-        : h('p', { class: 'aide' }, 'Informations incomplètes — touche pour compléter.')));
+        : h('p', { class: 'aide' }, 'Informations incomplètes — touche pour compléter.'),
+      fixeDuPret(pret) ? null : h('small', { class: 'negatif' }, '⚠ Pas relié à une dépense fixe — touche pour le relier.')));
   }
-  racine.append(h('button', { class: 'btn secondaire large', onclick: () => modifierPret(null, aller) }, '➕ Ajouter un prêt'));
+  racine.append(h('p', { class: 'aide centre' }, 'Les prêts se modifient dans Récurrents › Dépenses fixes.'));
   return racine;
 }
 
-// ------------------------------------------------------------------ détail d'un prêt
+const fixeDuPret = pret => pret.fixeId ? E.fixes.find(f => f.id === pret.fixeId && !f.supprime) || null : null;
+
+// ------------------------------------------------------------------ détail d'un prêt (lecture seule + simulateur)
 export function ecranPret(pretId, aller) {
   const pret = E.prets.find(r => r.id === pretId && r.genre === 'pret' && !r.supprime);
   if (!pret) return h('p', { class: 'vide' }, 'Ce prêt n\'existe plus.');
+  const fixe = fixeDuPret(pret);
+  const boutonModifier = fixe
+    ? h('button', { class: 'btn secondaire large', onclick: () => modifierFixe(fixe, () => {}) }, '✏️ Modifier dans Récurrents')
+    : h('button', { class: 'btn primaire large', onclick: () => relierPret(pret) }, '🔗 Relier à une dépense fixe');
   const a = analyse(pretId);
   const racine = h('div', {});
   if (!a) {
-    racine.append(h('p', { class: 'aide' }, 'Il manque des informations (départ, solde ou paiement).'),
-      h('button', { class: 'btn primaire large', onclick: () => modifierPret(pret, aller) }, 'Compléter le prêt'));
+    racine.append(h('p', { class: 'aide' }, 'Il manque des informations (départ, solde ou paiement).'), boutonModifier);
     return racine;
   }
   const freq = a.p.pret.frequence;
@@ -129,39 +145,29 @@ export function ecranPret(pretId, aller) {
     a.renouv !== null && a.renouv > a.auj ? h('div', { class: 'ligne-epicerie' },
       h('span', {}, `🔁 Renouvellement ${dateCourte(a.p.pret.renouvellement)}`),
       h('span', {}, `solde ≈ ${argent(a.complet.reperes[a.renouv].solde)}`)) : null));
+  racine.append(boutonModifier);
 
-  racine.append(h('button', { class: 'btn primaire large', onclick: () => ajouterExtra(pret, a) }, '➕ Paiement supplémentaire'));
+  // Simulateur (n'enregistre rien)
+  const sim = blocPrevision(pret, a);
+  racine.append(section('🧮 Et si je payais…', h('div', { class: 'formulaire' }, champ('Montant', sim.montant), champ('Date', sim.date), sim.prevision),
+    h('p', { class: 'aide' }, 'Simulation seulement : rien n\'est enregistré. Pour l\'enregistrer, utilise le ＋ ou la fiche du prêt dans Récurrents.')));
 
   // Paiements supplémentaires
-  const lignesExtras = [...a.extras].reverse().map(e => rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
-    `−${argent(e.economie)} d'intérêts${e.paiementsEnMoins ? ' · ' + pluriel(e.paiementsEnMoins, 'paiement') + ' de moins' : ''}`,
-    () => voirExtra(pret, e)));
+  const lignesExtras = [...a.extras].reverse().map(e => ligne(`${dateCourte(e.date)} · ${argent(e.montant)}`,
+    `−${argent(e.economie)} d'intérêts${e.paiementsEnMoins ? ' · ' + pluriel(e.paiementsEnMoins, 'paiement') + ' de moins' : ''}`));
   racine.append(section('💸 Paiements supplémentaires',
     ...(lignesExtras.length ? lignesExtras : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')]),
     lignesExtras.length ? h('div', { class: 'ligne-total' }, h('strong', {}, `Cumulatif : ${argent(verseExtra(a))} remboursés`),
       h('strong', { class: 'positif' }, `−${argent(a.economie)}`), h('small', {}, tempsGagne(a.paiementsEnMoins, freq))) : null));
 
-  // Taux
+  // Taux et relevés
   const taux = enfants(pretId, 'taux').sort((x, y) => y.date.localeCompare(x.date));
-  racine.append(section('📈 Taux',
-    ...taux.map(t => rangee(`${pourcent(t.taux)} · ${METHODES_COURT[t.methode] || 'chaque jour'}`, `à partir du ${dateLongue(t.date)}`, () => modifierTaux(pret, t))),
-    h('button', { class: 'btn lien', onclick: () => modifierTaux(pret, null) }, '➕ Changement de taux'),
-    h('p', { class: 'aide' }, 'Le paiement ne change pas : quand le taux monte, c\'est la durée qui s\'allonge.')));
-
-  // Relevé
+  racine.append(section('📈 Taux', ...taux.map(t => ligne(`${pourcent(t.taux)} · ${METHODES_COURT[t.methode] || 'chaque jour'}`, `à partir du ${dateLongue(t.date)}`))));
   const ajusts = enfants(pretId, 'ajustement').sort((x, y) => y.date.localeCompare(x.date));
-  racine.append(section('🧾 Ajuster au relevé',
-    ...ajusts.map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé', () => modifierAjustement(pret, r))),
-    h('button', { class: 'btn lien', onclick: () => modifierAjustement(pret, null) }, '➕ Entrer le solde d\'un relevé'),
-    h('p', { class: 'aide' }, 'Si le solde de ta banque diffère un peu du calcul, entre-le ici : la suite part du vrai solde.')));
+  if (ajusts.length) racine.append(section('🧾 Soldes des relevés', ...ajusts.map(r => ligne(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé'))));
 
   // Tableau par année
   racine.append(section('📅 Tableau par année', tableauAnnees(a, freq)));
-
-  // Paramètres
-  racine.append(section('⚙️ Paramètres du prêt',
-    rangee('Modifier le prêt', `${a.p.pret.nom || ''} · départ ${dateCourte(a.p.pret.date)} · ${argent(a.p.pret.solde)}`, () => modifierPret(pret, aller)),
-    rangee('Dépenses créées dans', `${pret.categorie || '—'}${pret.sousCategorie ? ' › ' + pret.sousCategorie : ''}`, () => modifierPret(pret, aller))));
   return racine;
 }
 
@@ -203,27 +209,34 @@ function voirAnnee(an, x) {
 }
 
 // ------------------------------------------------------------------ paiement supplémentaire
-function ajouterExtra(pret, a) {
+/** Champs montant + date et prévision en direct (simulateur et formulaire d'ajout). */
+function blocPrevision(pret, a, autofocus = false) {
+  const montant = champMontant('', autofocus ? { autofocus: true } : {});
+  const date = h('input', { type: 'date', value: aujourdhui(), min: pret.date });
+  const prevision = h('div', { class: 'prevision' });
+  const maj = () => {
+    const m = lireMontant(montant.value);
+    if (!m || m <= 0 || !valide(date.value)) { prevision.replaceChildren(h('small', {}, 'Entre un montant pour voir la prévision.')); return; }
+    if (date.value <= pret.date) { prevision.replaceChildren(h('small', { class: 'negatif' }, 'La date doit être après le point de départ du prêt.')); return; }
+    const r = apercu(a, m, date.value);
+    prevision.replaceChildren(
+      h('div', { class: 'gros-economie' }, `−${argent(r.economie)}`), h('small', {}, 'd\'intérêts économisés'),
+      h('ul', {},
+        r.paiementsEnMoins ? h('li', {}, tempsGagne(r.paiementsEnMoins, a.p.pret.frequence)) : null,
+        h('li', {}, `Dernier paiement : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
+        r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
+        h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
+  };
+  montant.addEventListener('input', maj);
+  date.addEventListener('input', maj);
+  maj();
+  return { montant, date, prevision };
+}
+
+function ajouterExtra(pret, a, apres) {
   feuille('➕ Paiement supplémentaire', (corps, fermer) => {
-    const montant = champMontant('', { autofocus: true });
-    const date = h('input', { type: 'date', value: aujourdhui(), min: pret.date });
+    const { montant, date, prevision } = blocPrevision(pret, a, true);
     const depense = h('input', { type: 'checkbox', checked: true });
-    const prevision = h('div', { class: 'prevision' });
-    const majApercu = () => {
-      const m = lireMontant(montant.value);
-      if (!m || m <= 0 || !valide(date.value)) { prevision.replaceChildren(h('small', {}, 'Entre un montant pour voir la prévision.')); return; }
-      if (date.value <= pret.date) { prevision.replaceChildren(h('small', { class: 'negatif' }, 'La date doit être après le point de départ du prêt.')); return; }
-      const r = apercu(a, m, date.value);
-      prevision.replaceChildren(
-        h('div', { class: 'gros-economie' }, `−${argent(r.economie)}`), h('small', {}, 'd\'intérêts économisés'),
-        h('ul', {},
-          r.paiementsEnMoins ? h('li', {}, tempsGagne(r.paiementsEnMoins, a.p.pret.frequence)) : null,
-          h('li', {}, `Dernier paiement : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
-          r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
-          h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
-    };
-    montant.addEventListener('input', majApercu);
-    date.addEventListener('input', majApercu);
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
       const m = lireMontant(montant.value);
@@ -239,21 +252,20 @@ function ajouterExtra(pret, a) {
         });
         extra.transactionId = tid;
       }
-      await sauver('Prets', extra);
-      synchroniserBientot();
+      await enregistrer(extra);
       fermer();
       toast('Paiement supplémentaire enregistré ✓');
+      if (apres) apres();
     } },
       champ('Montant', montant),
       champ('Date', date),
       prevision,
       h('label', { class: 'case' }, depense, `Ajouter aussi comme dépense (${pret.categorie || 'Logement'}${pret.sousCategorie ? ' › ' + pret.sousCategorie : ''})`),
       h('div', { class: 'rangee-boutons' }, h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
-    majApercu();
   });
 }
 
-function voirExtra(pret, e) {
+function voirExtra(pret, e, apres) {
   feuille('Paiement supplémentaire', (corps, fermer) => {
     const tx = e.transactionId && E.transactions.find(t => t.id === e.transactionId && !t.supprime);
     corps.append(
@@ -264,11 +276,12 @@ function voirExtra(pret, e) {
         + '(avec le taux actuel pour la suite).'),
       h('p', { class: 'aide' }, tx ? 'Une dépense correspondante est dans ton budget.' : 'Aucune dépense liée dans le budget.'),
       h('div', { class: 'rangee-boutons' },
-        h('button', { class: 'btn danger', onclick: async () => {
+        h('button', { type: 'button', class: 'btn danger', onclick: async () => {
           if (!await confirmer(tx ? 'Supprimer ce paiement supplémentaire et la dépense liée dans le budget ?' : 'Supprimer ce paiement supplémentaire ?', { oui: 'Supprimer', danger: true })) return;
-          await supprimer('Prets', e.id);
+          await retirer([e.id]);
           if (tx) await supprimer('Transactions', tx.id);
-          synchroniserBientot(); fermer(); toast('Paiement supprimé');
+          fermer(); toast('Paiement supprimé');
+          if (apres) apres();
         } }, 'Supprimer')));
   });
 }
@@ -278,7 +291,7 @@ function selectMethode(valeur) {
   return h('select', {}, ...Object.entries(METHODES).map(([k, v]) => h('option', { value: k, selected: k === (valeur || 'jour') }, v)));
 }
 
-function modifierTaux(pret, t) {
+function modifierTaux(pret, t, apres) {
   feuille(t ? 'Modifier le taux' : 'Changement de taux', (corps, fermer) => {
     const date = h('input', { type: 'date', value: t ? t.date : aujourdhui() });
     const taux = h('input', { type: 'text', inputmode: 'decimal', value: t ? String(t.taux).replace('.', ',') : '', placeholder: '4,515' });
@@ -289,8 +302,9 @@ function modifierTaux(pret, t) {
       const v = lireTaux(taux.value);
       if (v === null || v < 0 || v > 40) return toast('Taux invalide', 'erreur');
       if (!valide(date.value)) return toast('Date invalide', 'erreur');
-      await sauver('Prets', { ...(t || { id: uuid(), pretId: pret.id, genre: 'taux' }), date: date.value, taux: v, methode: methode.value });
-      synchroniserBientot(); fermer(); toast('Taux enregistré ✓');
+      await enregistrer({ ...(t || { id: uuid(), pretId: pret.id, genre: 'taux' }), date: date.value, taux: v, methode: methode.value });
+      fermer(); toast('Taux enregistré ✓');
+      if (apres) apres();
     } },
       champ('À partir du', date, 'Premier jour où les intérêts sont calculés avec ce taux.'),
       champ('Taux annuel (%)', taux, 'Inclus l\'assurance si elle est comprise dans ton taux.'),
@@ -298,13 +312,14 @@ function modifierTaux(pret, t) {
       h('div', { class: 'rangee-boutons' },
         t && enfants(pret.id, 'taux').length > 1 ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
           if (!await confirmer('Supprimer ce taux ?', { oui: 'Supprimer', danger: true })) return;
-          await supprimer('Prets', t.id); synchroniserBientot(); fermer();
+          await retirer([t.id]); fermer();
+          if (apres) apres();
         } }, 'Supprimer') : null,
         h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
   });
 }
 
-function modifierAjustement(pret, r) {
+function modifierAjustement(pret, r, apres) {
   feuille('Solde d\'un relevé', (corps, fermer) => {
     const date = h('input', { type: 'date', value: r ? r.date : aujourdhui(), min: pret.date });
     const solde = champMontant(r ? r.montant : '');
@@ -321,22 +336,117 @@ function modifierAjustement(pret, r) {
       const v = lireMontant(solde.value);
       if (!v || v < 0) return toast('Solde invalide', 'erreur');
       if (!valide(date.value) || date.value <= pret.date) return toast('La date doit être après le point de départ', 'erreur');
-      await sauver('Prets', { ...(r || { id: uuid(), pretId: pret.id, genre: 'ajustement' }), date: date.value, montant: v });
-      synchroniserBientot(); fermer(); toast('Solde du relevé enregistré ✓');
+      await enregistrer({ ...(r || { id: uuid(), pretId: pret.id, genre: 'ajustement' }), date: date.value, montant: v });
+      fermer(); toast('Solde du relevé enregistré ✓');
+      if (apres) apres();
     } },
       champ('Date du relevé', date),
       champ('Solde à la fin de cette journée', solde, 'Le solde affiché par ta banque après les paiements de ce jour-là.'),
       compare,
       h('div', { class: 'rangee-boutons' },
         r ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-          await supprimer('Prets', r.id); synchroniserBientot(); fermer();
+          await retirer([r.id]); fermer();
+          if (apres) apres();
         } }, 'Supprimer') : null,
         h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
     majCompare();
   });
 }
 
-// ------------------------------------------------------------------ ajouter / modifier un prêt
+// ------------------------------------------------------------------ prêt détaillé dans la fiche d'une dépense fixe
+/** Fréquences que le calcul des intérêts sait faire. */
+export const FREQ_PRET = ['hebdo', '2sem', 'mensuel'];
+/** Prêt détaillé relié à une dépense fixe (ou null). */
+export const pretDeFixe = fixeId => E.prets.find(p => p.genre === 'pret' && !p.supprime && p.fixeId === fixeId) || null;
+
+/** Enregistre dans Prets et met aussi E.prets à jour tout de suite (la fiche ouverte se redessine sans attendre). */
+async function enregistrer(recs) {
+  const liste = Array.isArray(recs) ? recs : [recs];
+  await sauver('Prets', liste);
+  const quand = new Date().toISOString();
+  E.prets = E.prets.filter(x => !liste.some(r => r.id === x.id)).concat(liste.map(r => ({ supprime: false, ...r, modifieLe: quand })));
+  synchroniserBientot();
+}
+async function retirer(ids) {
+  if (!ids.length) return;
+  await supprimer('Prets', ids);
+  const quand = new Date().toISOString();
+  E.prets = E.prets.map(x => ids.includes(x.id) ? { ...x, supprime: true, modifieLe: quand } : x);
+  synchroniserBientot();
+}
+
+/** Champs propres au prêt (point de départ, solde, taux de départ, renouvellement, fin prévue). */
+export function champsPret(pret) {
+  const depart = h('input', { type: 'date', value: pret ? pret.date : aujourdhui() });
+  const solde = champMontant(pret ? pret.montant : '');
+  const taux = h('input', { type: 'text', inputmode: 'decimal', placeholder: '4,515' });
+  const methode = selectMethode('jour');
+  const renouvellement = h('input', { type: 'date', value: pret ? pret.renouvellement || '' : '' });
+  const finPrevue = h('input', { type: 'date', value: pret ? pret.finPrevue || '' : '' });
+  const element = h('div', { class: 'bloc-quand' }, h('span', { class: 'titre-bloc' }, '🏦 Prêt détaillé'),
+    champ('Point de départ', depart, 'Une date de ton relevé (par exemple le jour d\'un paiement).'),
+    champ('Solde à cette date', solde, 'Le solde à la fin de cette journée, après le paiement s\'il y en a un.'),
+    pret ? null : champ('Taux annuel (%)', taux, 'Inclus l\'assurance si elle est comprise dans ton taux. Les changements de taux s\'ajoutent ensuite.'),
+    pret ? null : champ('Calcul des intérêts', methode, 'Taux variable : chaque jour. Taux fixe d\'hypothèque : 2 fois par année. Prêt personnel ou auto : chaque mois.'),
+    champ('Date de renouvellement (facultatif)', renouvellement),
+    champ('Fin prévue du prêt (facultatif)', finPrevue, 'Ex. la fin de l\'amortissement de 25 ans, pour comparer.'));
+  function lire() {
+    const s = lireMontant(solde.value), t = lireTaux(taux.value);
+    if (!valide(depart.value)) return { erreur: 'Prêt : date du point de départ invalide' };
+    if (!s || s <= 0) return { erreur: 'Prêt : solde invalide' };
+    if (!pret && (t === null || t < 0 || t > 40)) return { erreur: 'Prêt : taux invalide' };
+    return { date: depart.value, montant: s, taux: t, methode: methode.value, renouvellement: renouvellement.value || '', finPrevue: finPrevue.value || '' };
+  }
+  return { element, lire };
+}
+
+/** Enregistre le prêt d'une dépense fixe : paiement, fréquence, date et catégorie viennent de la dépense fixe. */
+export async function enregistrerPretDeFixe(fx, pret, v, paiement) {
+  const id = pret ? pret.id : uuid();
+  await enregistrer({ ...(pret || {}), id, pretId: id, genre: 'pret', nom: fx.nom, date: v.date, montant: v.montant, paiement,
+    frequence: fx.frequence, reference: fx.dateReference, categorie: fx.categorie, sousCategorie: fx.sousCategorie,
+    renouvellement: v.renouvellement, finPrevue: v.finPrevue, fixeId: fx.id });
+  if (!pret) await enregistrer({ id: uuid(), pretId: id, genre: 'taux', date: v.date, taux: v.taux, methode: v.methode });
+  return id;
+}
+/** Retire un prêt et ses taux, relevés et paiements supplémentaires (les dépenses du budget restent). */
+export async function retirerPret(pretId) {
+  await retirer(E.prets.filter(r => !r.supprime && (r.id === pretId || r.pretId === pretId)).map(r => r.id));
+}
+
+/** Sections de la fiche : paiements supplémentaires, taux, relevés (se redessinent après chaque changement). */
+export function sectionsPret(pretId) {
+  const boite = h('div', { class: 'sections-pret' });
+  const dessiner = () => {
+    const pret = E.prets.find(r => r.id === pretId && !r.supprime);
+    boite.replaceChildren();
+    if (!pret) return;
+    const a = analyse(pretId);
+    if (!a) { boite.append(h('p', { class: 'aide' }, 'Complète le prêt (point de départ, solde, paiement) pour voir le calcul.')); return; }
+    const freq = a.p.pret.frequence;
+    const extras = [...a.extras].reverse().map(e => rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
+      `−${argent(e.economie)} d'intérêts${e.paiementsEnMoins ? ' · ' + pluriel(e.paiementsEnMoins, 'paiement') + ' de moins' : ''}`,
+      () => voirExtra(pret, e, dessiner)));
+    const taux = enfants(pretId, 'taux').sort((x, y) => y.date.localeCompare(x.date));
+    const ajusts = enfants(pretId, 'ajustement').sort((x, y) => y.date.localeCompare(x.date));
+    boite.append(
+      h('div', { class: 'ligne-total' }, h('span', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`),
+        h('strong', { class: 'positif' }, `−${argent(a.economie)} d'intérêts`)),
+      h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire'),
+      section('💸 Paiements supplémentaires', ...(extras.length ? extras : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')]),
+        extras.length ? h('div', { class: 'ligne-total' }, h('strong', {}, `Cumulatif : ${argent(verseExtra(a))} remboursés`),
+          h('strong', { class: 'positif' }, `−${argent(a.economie)}`), h('small', {}, tempsGagne(a.paiementsEnMoins, freq))) : null),
+      section('📈 Taux', ...taux.map(t => rangee(`${pourcent(t.taux)} · ${METHODES_COURT[t.methode] || 'chaque jour'}`, `à partir du ${dateLongue(t.date)}`, () => modifierTaux(pret, t, dessiner))),
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierTaux(pret, null, dessiner) }, '➕ Changement de taux'),
+        h('p', { class: 'aide' }, 'Le paiement ne change pas : quand le taux monte, c\'est la durée qui s\'allonge.')),
+      section('🧾 Ajuster au relevé', ...ajusts.map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé', () => modifierAjustement(pret, r, dessiner))),
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierAjustement(pret, null, dessiner) }, '➕ Entrer le solde d\'un relevé'),
+        h('p', { class: 'aide' }, 'Si le solde de ta banque diffère un peu du calcul, entre-le ici : la suite part du vrai solde.')));
+  };
+  dessiner();
+  return boite;
+}
+
 /** Premier paiement régulier à partir de « depuis » (même rythme que la date de référence). */
 function prochainPaiement(ref, freq, depuis) {
   if (freq === 'mensuel') {
@@ -353,129 +463,48 @@ function prochainPaiement(ref, freq, depuis) {
   return depuisJour(r + Math.ceil((f - r) / pas) * pas);
 }
 
-function modifierPret(pret, aller) {
-  const nouveau = !pret;
-  feuille(nouveau ? 'Nouveau prêt' : 'Modifier le prêt', (corps, fermer) => {
-    const nom = h('input', { type: 'text', value: pret ? pret.nom : '', placeholder: 'Hypothèque' });
-    const depart = h('input', { type: 'date', value: pret ? pret.date : aujourdhui() });
-    const solde = champMontant(pret ? pret.montant : '');
-    const paiement = champMontant(pret ? pret.paiement : '');
-    const frequence = h('select', {}, ...Object.entries(FREQUENCES).map(([k, v]) => h('option', { value: k, selected: k === (pret ? pret.frequence : 'hebdo') }, v)));
-    const reference = h('input', { type: 'date', value: pret ? (pret.reference || pret.date) : aujourdhui() });
-    const taux = h('input', { type: 'text', inputmode: 'decimal', placeholder: '4,515' });
-    const methode = selectMethode('jour');
-    const cat = pret && pret.categorie ? pret.categorie + SEP + (pret.sousCategorie || '') : 'Logement' + SEP + 'Hypothèque / loyer';
-    const categorie = selectCategorie('depense', cat);
-    const renouvellement = h('input', { type: 'date', value: pret ? pret.renouvellement || '' : '' });
-    const finPrevue = h('input', { type: 'date', value: pret ? pret.finPrevue || '' : '' });
-
-    // Dépense fixe (Récurrents) pour le paiement régulier : aucune, en créer une, ou relier une existante.
-    const fixeLie = pret && pret.fixeId ? E.fixes.find(f => f.id === pret.fixeId && !f.supprime) : null;
-    const choixFixe = h('select', { onchange: () => majFixe() },
-      h('option', { value: '' }, 'Aucune'),
-      h('option', { value: '__creer' }, 'Créer une dépense fixe avec ce paiement'),
-      ...E.fixes.filter(f => !f.supprime).sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr'))
-        .map(f => h('option', { value: f.id, selected: !!fixeLie && f.id === fixeLie.id }, `Relier à : ${f.nom} (${argent(montantFixe(f, aujourdhui()))})`)));
-    const debutFixe = h('input', { type: 'date' });
-    const zoneDebut = champ('Premier paiement dans le budget', debutFixe,
-      'Les paiements avant cette date ne sont pas ajoutés (pour ne pas doubler ceux déjà entrés).');
-    const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
-    const zoneAPartir = champ('La dépense fixe change à partir du', aPartirDu,
-      'Le paiement ou la fréquence diffère de la dépense fixe reliée : elle sera mise à jour à cette date. Les paiements avant gardent l\'ancien montant.');
-    function majFixe() {
-      const v = choixFixe.value;
-      if (v === '__creer' && !debutFixe.value && valide(reference.value)) debutFixe.value = prochainPaiement(reference.value, frequence.value, aujourdhui());
-      zoneDebut.style.display = v === '__creer' ? '' : 'none';
-      const fx = E.fixes.find(f => f.id === v);
-      const pm = lireMontant(paiement.value);
-      zoneAPartir.style.display = fx && ((pm && (pm !== montantFixe(fx, aujourdhui()) || pm !== Number(fx.montant))) || fx.frequence !== frequence.value) ? '' : 'none';
-    }
-    paiement.addEventListener('input', majFixe);
-    frequence.addEventListener('change', () => { debutFixe.value = ''; majFixe(); });
-    reference.addEventListener('change', () => { debutFixe.value = ''; majFixe(); });
-    majFixe();
-
+/** Ancien prêt (v20-v24) sans dépense fixe : en choisir une ou en créer une. */
+function relierPret(pret) {
+  feuille('Relier à une dépense fixe', (corps, fermer) => {
+    const libres = E.fixes.filter(f => !f.supprime && !pretDeFixe(f.id));
+    const choix = h('select', {}, h('option', { value: '__creer' }, 'Créer une dépense fixe avec ce prêt'),
+      ...libres.map(f => h('option', { value: f.id }, `${f.nom} (${argent(montantFixe(f, aujourdhui()))})`)));
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
-      const s = lireMontant(solde.value), pm = lireMontant(paiement.value), t = lireTaux(taux.value);
-      if (!nom.value.trim()) return toast('Donne un nom au prêt', 'erreur');
-      if (!valide(depart.value)) return toast('Date de départ invalide', 'erreur');
-      if (!s || s <= 0) return toast('Solde invalide', 'erreur');
-      if (!pm || pm <= 0) return toast('Paiement invalide', 'erreur');
-      if (!valide(reference.value)) return toast('Date de paiement invalide', 'erreur');
-      if (nouveau && (t === null || t < 0 || t > 40)) return toast('Taux invalide', 'erreur');
-      const { categorie: c, sousCategorie: sc } = decouper(categorie.value);
-      if (!c) return toast('Choisis la catégorie des dépenses', 'erreur');
-      if (choixFixe.value === '__creer' && !valide(debutFixe.value)) return toast('Choisis le premier paiement dans le budget', 'erreur');
-      const id = pret ? pret.id : uuid();
-      const fixeId = await lierFixe(choixFixe.value, { nom: nom.value.trim(), categorie: c, sousCategorie: sc, paiement: pm,
-        frequence: frequence.value, reference: reference.value, debut: debutFixe.value, aPartirDu: valide(aPartirDu.value) ? aPartirDu.value : aujourdhui() });
-      await sauver('Prets', { ...(pret || {}), id, pretId: id, genre: 'pret', nom: nom.value.trim(), date: depart.value, montant: s,
-        paiement: pm, frequence: frequence.value, reference: reference.value, categorie: c, sousCategorie: sc,
-        renouvellement: renouvellement.value || '', finPrevue: finPrevue.value || '', fixeId });
-      if (nouveau) await sauver('Prets', { id: uuid(), pretId: id, genre: 'taux', date: depart.value, taux: t, methode: methode.value });
-      synchroniserBientot(); fermer();
-      toast(nouveau ? 'Prêt ajouté ✓' : 'Prêt modifié ✓');
-      if (nouveau) aller('pret', { pretId: id });
+      let id = choix.value;
+      if (id === '__creer') {
+        const freq = FREQ_PRET.includes(pret.frequence) ? pret.frequence : 'mensuel';
+        const pm = Number(pret.paiement) || 0;
+        const rec = { id: uuid(), nom: pret.nom || 'Prêt', categorie: pret.categorie || 'Logement', sousCategorie: pret.sousCategorie || '',
+          montant: pm, frequence: freq, moisPaiement: '', dateReference: prochainPaiement(valide(pret.reference) ? pret.reference : pret.date, freq, aujourdhui()),
+          historique: JSON.stringify([{ du: '2000-01-01', montant: pm }]), motsCles: '', actif: true, jourOuvrable: freq === 'mensuel' ? 'suivant' : '' };
+        await sauver('DepensesFixes', rec);
+        E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
+        await rafraichirPrevus(rec.id);
+        id = rec.id;
+      }
+      await enregistrer({ ...pret, fixeId: id });
+      fermer(); toast('Prêt relié ✓');
     } },
-      champ('Nom', nom),
-      champ('Point de départ', depart, 'Une date de ton relevé (par exemple le jour d\'un paiement).'),
-      champ('Solde à cette date', solde, 'Le solde à la fin de cette journée, après le paiement s\'il y en a un.'),
-      champ('Paiement régulier', paiement),
-      champ('Fréquence', frequence),
-      champ('Date d\'un paiement régulier', reference, 'N\'importe quel jour où un paiement régulier a été fait (ex. un jeudi).'),
-      champ('Dépense fixe (Récurrents)', choixFixe, 'Pour que le paiement régulier soit dans le budget sans l\'entrer deux fois.'),
-      zoneDebut, zoneAPartir,
-      nouveau ? champ('Taux annuel (%)', taux, 'Inclus l\'assurance si elle est comprise dans ton taux. Les changements de taux s\'ajoutent ensuite.') : null,
-      nouveau ? champ('Calcul des intérêts', methode, 'Taux variable : chaque jour. Taux fixe d\'hypothèque : 2 fois par année. Prêt personnel ou auto : chaque mois.') : null,
-      champ('Catégorie des dépenses', categorie, 'Les paiements supplémentaires seront ajoutés au budget dans cette catégorie.'),
-      champ('Date de renouvellement (facultatif)', renouvellement),
-      champ('Fin prévue du prêt (facultatif)', finPrevue, 'Ex. la fin de l\'amortissement de 25 ans, pour comparer.'),
-      h('div', { class: 'rangee-boutons' },
-        pret ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-          if (!await confirmer(`Supprimer le prêt « ${pret.nom} » et tous ses paiements supplémentaires ? Les dépenses déjà dans le budget restent.`, { oui: 'Supprimer', danger: true })) return;
-          await supprimer('Prets', E.prets.filter(r => r.id === pret.id || r.pretId === pret.id).map(r => r.id));
-          if (fixeLie && await confirmer(`Supprimer aussi la dépense fixe « ${fixeLie.nom} » de Récurrents ? Les paiements déjà faits restent.`,
-            { oui: 'Supprimer aussi', non: 'Garder', danger: true })) {
-            await supprimer('DepensesFixes', fixeLie.id);
-            E.fixes = E.fixes.filter(x => x.id !== fixeLie.id);
-            await rafraichirPrevus(fixeLie.id);
-          }
-          synchroniserBientot(); fermer(); toast('Prêt supprimé'); aller('econ');
-        } }, 'Supprimer') : null,
-        h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
+      champ('Dépense fixe', choix, 'Le paiement régulier du prêt (montant, fréquence, date) vient de cette dépense fixe dans Récurrents.'),
+      h('div', { class: 'rangee-boutons' }, h('button', { type: 'submit', class: 'btn primaire' }, 'Relier'))));
   });
 }
 
-/**
- * Dépense fixe du paiement régulier d'un prêt. choix : '' (aucune), '__creer' ou l'id d'une dépense fixe existante.
- * Une dépense reliée suit le paiement et la fréquence du prêt à partir de la date choisie. Retourne l'id relié ('' si aucun).
- */
-async function lierFixe(choix, v) {
-  if (!choix) return '';
-  let rec = null;
-  if (choix === '__creer') {
-    rec = { id: uuid(), nom: v.nom, categorie: v.categorie, sousCategorie: v.sousCategorie, montant: v.paiement, frequence: v.frequence,
-      moisPaiement: '', dateReference: v.debut, historique: JSON.stringify([{ du: '2000-01-01', montant: v.paiement }]),
-      motsCles: '', actif: true, jourOuvrable: v.frequence === 'mensuel' };
-  } else {
-    const fx = E.fixes.find(f => f.id === choix);
-    if (!fx) return '';
-    const quand = v.aPartirDu;
-    if (v.paiement !== montantFixe(fx, quand) || v.paiement !== Number(fx.montant)) { // aussi un changement futur à annuler
-      const hist = historiqueDe(fx);
-      const depart = hist.length ? hist[0].montant : (Number(fx.montant) || 0);
-      const h2 = hist.filter(x => x.du < quand).concat([{ du: quand, montant: v.paiement }]);
-      if (h2[0].du > '2000-01-01') h2.unshift({ du: '2000-01-01', montant: depart });
-      rec = { ...fx, montant: v.paiement, historique: JSON.stringify(h2) };
-    }
-    if (fx.frequence !== v.frequence) {
-      rec = { ...(rec || fx), frequence: v.frequence, moisPaiement: '', dateReference: prochainPaiement(v.reference, v.frequence, quand) };
-    }
-    if (!rec) return fx.id;
-  }
-  await sauver('DepensesFixes', rec);
-  E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
-  await rafraichirPrevus(rec.id);
-  return rec.id;
+// ------------------------------------------------------------------ paiement supplémentaire entré avec le ＋
+/** Dépense dans la catégorie d'un prêt détaillé : demande si c'est un paiement supplémentaire. Retourne le prêt ou null. */
+export function demanderPretExtra(categorie, sousCategorie, montant, date) {
+  const prets = pretsListe().filter(p => p.categorie === categorie && (p.sousCategorie || '') === (sousCategorie || '') && date > p.date);
+  if (!prets.length) return Promise.resolve(null);
+  return new Promise(resolve => {
+    feuille('Paiement supplémentaire ?', (corps, fermer) => {
+      corps.append(h('p', { class: 'message-confirm' }, `Ces ${argent(montant)} sont-ils un paiement supplémentaire sur un prêt ? Ils compteront dans les intérêts économisés.`),
+        h('div', { class: 'formulaire' },
+          ...prets.map(p => h('button', { type: 'button', class: 'btn primaire large', onclick: () => fermer(p) }, `Oui, sur « ${p.nom} »`)),
+          h('button', { type: 'button', class: 'btn secondaire large', onclick: () => fermer(null) }, 'Non, une dépense ordinaire')));
+    }, { surFermer: v => resolve(v || null) });
+  });
+}
+export async function ajouterExtraDepuisDepense(pret, date, montant, transactionId) {
+  await enregistrer({ id: uuid(), pretId: pret.id, genre: 'extra', date, montant, transactionId, note: '' });
 }

@@ -5,6 +5,7 @@ import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
 import { blocQuand } from './quand.js';
+import { FREQ_PRET, pretDeFixe, champsPret, sectionsPret, enregistrerPretDeFixe, retirerPret } from './prets.js';
 import qrcode from './qrcode.js'; // copie locale (aucun site externe : le code QR contient le jeton)
 import { definirNip, verifierNip, biometrieDisponible, biometrieActive, activerBiometrie, desactiverBiometrie } from './lock.js';
 
@@ -71,7 +72,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.00'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.01'));
   return racine;
 }
 
@@ -91,9 +92,8 @@ export function ecranRecurrents(rafraichir) {
   racine.append(section('💵 Revenus récurrents', ...revs,
     h('button', { class: 'btn lien', onclick: () => modifierRevenu(null, rafraichir) }, '➕ Ajouter un revenu récurrent')));
 
-  const pretDe = f => E.prets.find(p => p.genre === 'pret' && !p.supprime && p.fixeId === f.id);
   const fixes = E.fixes.map(f => rangee(f.nom + marqueOuvrable(f),
-    `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${pretDe(f) ? ` · 🔗 Prêt : ${pretDe(f).nom}` : ''}`,
+    `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${pretDeFixe(f.id) ? ' · 🏦 prêt détaillé' : ''}`,
     () => modifierFixe(f, rafraichir), '›', f.actif === false ? 'inactif' : ''));
   racine.append(section('📌 Dépenses fixes', ...fixes,
     h('button', { class: 'btn lien', onclick: () => modifierFixe(null, rafraichir) }, '➕ Ajouter une dépense fixe')));
@@ -337,13 +337,17 @@ function modifierRevenu(r, rafraichir) {
 }
 
 // ------------------------------------------------------------------ Dépenses fixes
-function modifierFixe(f, rafraichir) {
+// Type « Standard » ou « Prêt détaillé » (v2.01) : un prêt détaillé ajoute le calcul des intérêts (onglet Écon. Intérêts).
+export function modifierFixe(f, rafraichir) {
   const nouveau = !f;
   f = f || { id: uuid(), nom: '', categorie: '', sousCategorie: '', montant: '', frequence: 'mensuel', moisPaiement: '', motsCles: '', actif: true,
     dateReference: '', historique: '[]', jourOuvrable: '' };
+  const pret = nouveau ? null : pretDeFixe(f.id);
   feuille(nouveau ? 'Nouvelle dépense fixe' : f.nom, (corps, fermer) => {
     const hist = historiqueDe(f);
     const montantActuel = nouveau ? '' : montantFixe(f, aujourdhui());
+    const type = h('select', {}, h('option', { value: 'standard', selected: !pret }, 'Standard'),
+      h('option', { value: 'pret', selected: !!pret }, '🏦 Prêt détaillé (économie d\'intérêts)'));
     const nom = h('input', { type: 'text', value: f.nom, placeholder: 'Ex. : Hypothèque, Hydro-Québec' });
     const cat = h('select', {}, h('option', { value: '' }, '— Choisir —'));
     for (const [c, sous] of categoriesPar('depense')) {
@@ -353,7 +357,22 @@ function modifierFixe(f, rafraichir) {
     }
     const montant = champMontant(montantActuel);
     const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
-    const quand = blocQuand(f);
+    // Bloc « Quand ? » : un prêt détaillé n'accepte que semaine, 2 semaines ou mois.
+    const zoneQuand = h('div', {});
+    let quand;
+    const construireQuand = base => { quand = blocQuand(base, type.value === 'pret' ? { frequences: FREQ_PRET } : {}); zoneQuand.replaceChildren(quand.element); };
+    construireQuand(f);
+    const champs = champsPret(pret);
+    const sections = pret ? sectionsPret(pret.id) : null;
+    const notePret = !pret ? h('p', { class: 'aide' }, 'Après l\'enregistrement, la fiche se rouvre pour ajouter les paiements supplémentaires, changements de taux et relevés.') : null;
+    const majType = () => {
+      const p = type.value === 'pret';
+      champs.element.style.display = p ? '' : 'none';
+      if (sections) sections.style.display = p ? '' : 'none';
+      if (notePret) notePret.style.display = p ? '' : 'none';
+    };
+    type.addEventListener('change', () => { construireQuand({ ...f, ...quand.brut() }); majType(); });
+    majType();
     const motsCles = h('input', { type: 'text', value: f.motsCles || '', placeholder: 'Ex. : hydro, hydro-quebec' });
     const actif = h('input', { type: 'checkbox', checked: f.actif !== false });
     const histTexte = hist.length > 1 ? h('small', { class: 'aide' }, 'Historique : ',
@@ -366,6 +385,15 @@ function modifierFixe(f, rafraichir) {
       const q = quand.lire();
       if (q.erreur) return toast(q.erreur, 'erreur');
       if (!nouveau && !aPartirDu.value) return toast('Choisis à partir de quand le montant s\'applique', 'erreur');
+      const estPret = type.value === 'pret';
+      let lp = null;
+      if (estPret) {
+        if (!(m > 0)) return toast('Prêt : le paiement doit être plus grand que 0', 'erreur');
+        lp = champs.lire();
+        if (lp.erreur) return toast(lp.erreur, 'erreur');
+      }
+      if (pret && !estPret && !await confirmer('Ce ne sera plus un prêt détaillé : retirer ses taux, relevés et paiements supplémentaires ? Les dépenses du budget restent.',
+        { oui: 'Retirer', danger: true })) return;
       // Historique des montants : les paiements avant « à partir du » gardent l'ancien montant.
       let h2 = hist.length ? hist : [{ du: '2000-01-01', montant: nouveau ? m : (Number(f.montant) || 0) }];
       if (!nouveau && m !== montantFixe({ ...f, historique: h2, frequence: q.frequence }, aPartirDu.value)) {
@@ -378,21 +406,29 @@ function modifierFixe(f, rafraichir) {
       await sauver('DepensesFixes', rec);
       E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
       await rafraichirPrevus(rec.id);
-      fermer(); rafraichir(); toast('Dépense fixe enregistrée ✓');
+      if (estPret) await enregistrerPretDeFixe(rec, pret, lp, montantFixe(rec, aujourdhui()));
+      else if (pret) await retirerPret(pret.id);
+      fermer(); rafraichir(); toast(estPret ? 'Prêt enregistré ✓' : 'Dépense fixe enregistrée ✓');
+      if (estPret && !pret) modifierFixe(rec, rafraichir); // rouvre pour les paiements supplémentaires, taux et relevés
     } },
+      champ('Type', type),
       champ('Nom', nom), champ('Catégorie', cat),
-      quand.element,
+      zoneQuand,
       champ('Montant par paiement', montant, 'Modifiable pour un paiement précis dans l\'écran Mouvements.'),
       nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
       histTexte,
+      champs.element, notePret, sections,
       champ('Mots-clés de la facture (facultatif)', motsCles, 'Si une facture contient un de ces mots, l\'app proposera de remplacer cette dépense fixe.'),
       h('label', { class: 'case' }, actif, ' Active'),
       h('div', { class: 'rangee-boutons' },
         nouveau ? null : h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-          if (!await confirmer(`Supprimer « ${f.nom} » ? Les mois déjà payés sont conservés.`, { oui: 'Supprimer', danger: true })) return;
+          const msg = pret ? `Supprimer « ${f.nom} » et les données de son prêt (taux, relevés, paiements supplémentaires) ? Les mois déjà payés et les dépenses restent.`
+            : `Supprimer « ${f.nom} » ? Les mois déjà payés sont conservés.`;
+          if (!await confirmer(msg, { oui: 'Supprimer', danger: true })) return;
           await supprimer('DepensesFixes', f.id);
           E.fixes = E.fixes.filter(x => x.id !== f.id);
           await rafraichirPrevus(f.id);
+          if (pret) await retirerPret(pret.id);
           fermer(); rafraichir();
         } }, 'Supprimer'),
         h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));

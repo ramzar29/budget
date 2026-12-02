@@ -1,9 +1,10 @@
 // Saisie et modification des dépenses / revenus, liste des transactions, confirmation des paies.
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant, ajouterFermable } from './ui.js';
 import { E, categoriesPar, categoriePour, enregistrerFacture, fixeCorrespondant, icone, revenusAConfirmer, donneesCalc } from './etat.js';
-import { sauver, supprimer } from './db.js';
+import { sauver, supprimer, uuid } from './db.js';
 import { argent, arrondi, aujourdhui, nomMois, calculerMois, versDate, historiqueMontantDe, montantModifie, normaliser } from './calc.js';
 import { synchroniserBientot } from './sync.js';
+import { demanderPretExtra, ajouterExtraDepuisDepense } from './prets.js';
 
 const SEP = '¦';
 
@@ -121,8 +122,14 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       const lignes = [{ id: principale?.id, refId: principale?.refId, saisiPar: principale?.saisiPar, ...decouper(catPrincipale.value), montant: montantPrincipal }, ...autres]
         .filter((l, i) => i === 0 || l.montant);
 
-      let remplaceFixeId = null;
+      // Dépense dans la catégorie d'un prêt détaillé : paiement supplémentaire ?
+      let pretExtra = null;
       if (!edition && type === 'depense' && lignes.length === 1) {
+        pretExtra = await demanderPretExtra(lignes[0].categorie, lignes[0].sousCategorie, t, date.value);
+        if (pretExtra) lignes[0].id = lignes[0].id || uuid();
+      }
+      let remplaceFixeId = null;
+      if (!pretExtra && !edition && type === 'depense' && lignes.length === 1) {
         const fx = fixeCorrespondant(date.value, commerce.value, lignes[0].categorie, lignes[0].sousCategorie);
         if (fx && await confirmer(`Remplacer la dépense fixe « ${fx.fixe.nom} » (${argent(fx.montant)}) de ${nomMois(date.value.slice(0, 7))} par ${argent(t)} ?`,
           { oui: 'Remplacer', non: 'Non, ajouter en plus' })) {
@@ -142,6 +149,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
         anciennesLignes: lignesExistantes || [], historiqueMontant: chaine.length >= 2 ? JSON.stringify(chaine) : '',
         enTeteLue: !edition && prerempli.lu ? prerempli.enTete || '' : ''
       });
+      if (pretExtra) await ajouterExtraDepuisDepense(pretExtra, date.value, t, lignes[0].id);
       fermer();
       toast(edition ? 'Modification enregistrée ✓' : `${type === 'revenu' ? 'Revenu' : 'Dépense'} de ${argent(t)} enregistré${type === 'revenu' ? '' : 'e'} ✓`);
     }

@@ -339,3 +339,8 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .bloc-quand { border: 1px solid var(--ligne); border-radius: 12px; padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 12px; }
 .bloc-quand .titre-bloc { font-weight: 700; }
 .apercu-dates { margin: 0 0 6px; font-size: .88rem; color: var(--doux); }
+
+/* --- Prêts dans les dépenses fixes (v2.01) */
+.rangee.statique { cursor: default; }
+.sections-pret { display: flex; flex-direction: column; gap: 10px; }
+.sections-pret .carte.reglage { margin: 0; }
