@@ -351,3 +351,12 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .carte-choix.inactif .choix-nom { color: var(--doux); }
 .carte-choix .fleches { display: flex; gap: 4px; }
 .carte-choix .fleches button:disabled { opacity: .3; }
+
+/* --- Paiement extra sur un prêt : touches bleues (v2.03) */
+:root { --bleu: #185fa5; --bleu-fond: #e6f1fb; --bleu-bord: #378add; --bleu-texte: #0c447c; }
+@media (prefers-color-scheme: dark) { :root { --bleu: #85b7eb; --bleu-fond: #0c2a47; --bleu-bord: #85b7eb; --bleu-texte: #b5d4f4; } }
+.case-pret { border: 2px solid var(--bleu-bord); background: var(--bleu-fond); color: var(--bleu-texte); border-radius: 10px; padding: 10px 12px; margin: 4px 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.case-pret .case { font-weight: 600; color: var(--bleu-texte); display: flex; align-items: center; gap: 6px; }
+.case-pret input[type=checkbox] { accent-color: var(--bleu); width: 18px; height: 18px; }
+.case-pret small { color: var(--bleu-texte); }
+.btn.bouton-bleu { border: 2px solid var(--bleu-bord); background: var(--bleu-fond); color: var(--bleu-texte); font-weight: 600; margin-top: 10px; }

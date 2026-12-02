@@ -3,9 +3,10 @@
 // l'onglet « Écon. Intérêts » est en lecture seule (+ simulateur). Un paiement supplémentaire s'entre dans la fiche
 // ou avec le ＋ (dépense dans la catégorie du prêt → « C'est un paiement supplémentaire ? »).
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
-import { E, rafraichirPrevus } from './etat.js';
+import { E, rafraichirPrevus, categoriesPar } from './etat.js';
 import { sauver, supprimer, uuid } from './db.js';
-import { argent, aujourdhui, montantFixe } from './calc.js';
+import { argent, aujourdhui, montantFixe, normaliser } from './calc.js';
+import { ouvrirSaisie } from './saisie.js';
 import { synchroniserBientot } from './sync.js';
 import { modifierFixe } from './reglages.js';
 import { analyser, apercu, soldeCalcule, depuisJour, versJour, valide, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
@@ -149,8 +150,17 @@ export function ecranPret(pretId, aller) {
 
   // Simulateur (n'enregistre rien)
   const sim = blocPrevision(pret, a);
-  racine.append(section('🧮 Et si je payais…', h('div', { class: 'formulaire' }, champ('Montant', sim.montant), champ('Date', sim.date), sim.prevision),
-    h('p', { class: 'aide' }, 'Simulation seulement : rien n\'est enregistré. Pour l\'enregistrer, utilise le ＋ ou la fiche du prêt dans Récurrents.')));
+  const ajouterAuxDepenses = () => {
+    const m = lireMontant(sim.montant.value);
+    if (!m || m <= 0) return toast('Entre un montant', 'erreur');
+    if (!valide(sim.date.value) || sim.date.value <= pret.date) return toast('Date invalide', 'erreur');
+    const dette = categorieDette();
+    ouvrirSaisie({ type: 'depense', prerempli: { montant: m, date: sim.date.value, commerce: pret.nom || 'Prêt',
+      categorie: dette.categorie, sousCategorie: dette.sousCategorie, note: `Paiement extra – ${pret.nom || 'prêt'}`, pretId: pret.id } });
+  };
+  racine.append(section('🧮 Et si je payais…', h('div', { class: 'formulaire' }, champ('Montant', sim.montant), champ('Date', sim.date), sim.prevision,
+      h('button', { type: 'button', class: 'btn bouton-bleu large', onclick: ajouterAuxDepenses }, '✅ Ajouter ce paiement à mes dépenses')),
+    h('p', { class: 'aide' }, 'Simulation seulement : rien n\'est enregistré tant que tu n\'appuies pas sur le bouton bleu. Il ouvre la fenêtre de dépense déjà remplie.')));
 
   // Paiements supplémentaires
   const lignesExtras = [...a.extras].reverse().map(e => ligne(`${dateCourte(e.date)} · ${argent(e.montant)}`,
@@ -491,19 +501,21 @@ function relierPret(pret) {
   });
 }
 
-// ------------------------------------------------------------------ paiement supplémentaire entré avec le ＋
-/** Dépense dans la catégorie d'un prêt détaillé : demande si c'est un paiement supplémentaire. Retourne le prêt ou null. */
-export function demanderPretExtra(categorie, sousCategorie, montant, date) {
-  const prets = pretsListe().filter(p => p.categorie === categorie && (p.sousCategorie || '') === (sousCategorie || '') && date > p.date);
-  if (!prets.length) return Promise.resolve(null);
-  return new Promise(resolve => {
-    feuille('Paiement supplémentaire ?', (corps, fermer) => {
-      corps.append(h('p', { class: 'message-confirm' }, `Ces ${argent(montant)} sont-ils un paiement supplémentaire sur un prêt ? Ils compteront dans les intérêts économisés.`),
-        h('div', { class: 'formulaire' },
-          ...prets.map(p => h('button', { type: 'button', class: 'btn primaire large', onclick: () => fermer(p) }, `Oui, sur « ${p.nom} »`)),
-          h('button', { type: 'button', class: 'btn secondaire large', onclick: () => fermer(null) }, 'Non, une dépense ordinaire')));
-    }, { surFermer: v => resolve(v || null) });
-  });
+// ------------------------------------------------------------------ paiement supplémentaire entré avec le ＋ (case bleue, v2.03)
+const estDette = s => normaliser(s).toLowerCase().trim() === 'remboursement dette';
+/** Catégorie « Remboursement dette » de la liste (Finances par défaut). */
+export function categorieDette() {
+  for (const [c, sous] of categoriesPar('depense')) { const s = sous.find(estDette); if (s) return { categorie: c, sousCategorie: s }; }
+  return { categorie: 'Finances', sousCategorie: 'Remboursement dette' };
+}
+/**
+ * Prêts proposés dans la fenêtre du ＋ pour cette catégorie et cette date.
+ * Retourne { prets, coche } : coche = cochée d'avance (Remboursement dette), décochée pour la catégorie du prêt lui-même.
+ */
+export function pretsPourDepense(categorie, sousCategorie, date) {
+  const tous = pretsListe().filter(p => !date || date > p.date);
+  if (estDette(sousCategorie)) return { prets: tous, coche: true };
+  return { prets: tous.filter(p => p.categorie === categorie && (p.sousCategorie || '') === (sousCategorie || '')), coche: false };
 }
 export async function ajouterExtraDepuisDepense(pret, date, montant, transactionId) {
   await enregistrer({ id: uuid(), pretId: pret.id, genre: 'extra', date, montant, transactionId, note: '' });

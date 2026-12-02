@@ -4,7 +4,7 @@ import { E, categoriesPar, categoriePour, enregistrerFacture, fixeCorrespondant,
 import { sauver, supprimer, uuid } from './db.js';
 import { argent, arrondi, aujourdhui, nomMois, calculerMois, versDate, historiqueMontantDe, montantModifie, normaliser } from './calc.js';
 import { synchroniserBientot } from './sync.js';
-import { demanderPretExtra, ajouterExtraDepuisDepense } from './prets.js';
+import { pretsPourDepense, ajouterExtraDepuisDepense } from './prets.js';
 
 const SEP = '¦';
 
@@ -31,7 +31,7 @@ export const decouper = v => { const [categorie, sousCategorie = ''] = String(v 
 
 /**
  * Formulaire de dépense ou de revenu.
- * options: { type, lignesExistantes, prerempli: { date, commerce, montant }, source }
+ * options: { type, lignesExistantes, prerempli: { date, commerce, montant, categorie, sousCategorie, note, pretId }, source }
  */
 export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerempli = {}, source = 'manuelle' } = {}) {
   const edition = !!(lignesExistantes && lignesExistantes.length);
@@ -48,7 +48,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
   const chaineAvant = edition ? historiqueMontantDe(lignesTriees.find(l => historiqueMontantDe(l).length) || {}) : [];
 
   feuille(titre, (corps, fermer) => {
-    let categorieTouchee = edition;
+    let categorieTouchee = edition || !!prerempli.categorie;
     const date = h('input', { type: 'date', value: principale?.date || prerempli.date || aujourdhui(), required: true });
     const listeId = 'commerces-' + Math.random().toString(36).slice(2);
     const commerce = h('input', {
@@ -59,10 +59,36 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       [...new Set(E.commerces.map(c => c.nom).concat(E.transactions.filter(t => !t.supprime && t.commerce).map(t => t.commerce)))]
         .sort((a, b) => a.localeCompare(b, 'fr')).map(n => h('option', { value: n })));
     const total = champMontant(edition ? arrondi(lignesTriees.reduce((s, l) => s + Number(l.montant), 0)) : prerempli.montant);
-    const catPrincipale = selectCategorie(type, principale ? principale.categorie + SEP + (principale.sousCategorie || '') : '',
-      { onchange: () => { categorieTouchee = true; majReste(); } });
+    const catPrincipale = selectCategorie(type, principale ? principale.categorie + SEP + (principale.sousCategorie || '')
+      : prerempli.categorie ? prerempli.categorie + SEP + (prerempli.sousCategorie || '') : '',
+      { onchange: () => { categorieTouchee = true; majReste(); majPret(true); } });
     const suggestion = h('small', { class: 'aide suggestion' });
-    const note = h('input', { type: 'text', value: principale?.note || '', placeholder: 'Facultatif' });
+    const note = h('input', { type: 'text', value: principale?.note || prerempli.note || '', placeholder: 'Facultatif' });
+
+    // Case bleue « Paiement extra sur un prêt » (nouvelle dépense sur une seule ligne, catégorie d'un prêt ou Remboursement dette).
+    const casePret = h('input', { type: 'checkbox' });
+    const choixPret = h('select', {});
+    const zonePret = h('div', { class: 'case-pret' },
+      h('label', { class: 'case' }, casePret, ' 🏦 Paiement extra sur un prêt'),
+      choixPret,
+      h('small', {}, 'Compte dans les intérêts économisés'));
+    zonePret.style.display = 'none';
+    let pretsOfferts = [];
+    function majPret(categorieChangee = false) {
+      const { categorie, sousCategorie } = decouper(catPrincipale.value);
+      const r = !edition && type === 'depense' && !lignesSep.length && catPrincipale.value
+        ? pretsPourDepense(categorie, sousCategorie, date.value) : { prets: [], coche: false };
+      const avant = choixPret.value || prerempli.pretId || '';
+      const visibleAvant = zonePret.style.display !== 'none';
+      pretsOfferts = r.prets;
+      zonePret.style.display = pretsOfferts.length ? '' : 'none';
+      if (!pretsOfferts.length) return;
+      choixPret.replaceChildren(...pretsOfferts.map(p => h('option', { value: p.id, selected: p.id === avant }, p.nom || 'Prêt')));
+      choixPret.style.display = pretsOfferts.length > 1 ? '' : 'none';
+      if (categorieChangee || !visibleAvant) casePret.checked = r.coche || (premiereFois && !!prerempli.pretId);
+      premiereFois = false;
+    }
+    let premiereFois = true;
 
     const zoneSeparee = h('div', { class: 'lignes-separees' });
     const reste = h('div', { class: 'reste' });
@@ -74,11 +100,11 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       const ligne = { id: l?.id, refId: l?.refId, saisiPar: l?.saisiPar, sel, m, el: null };
       ligne.el = h('div', { class: 'ligne-sep' }, sel, m,
         h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Retirer', onclick: () => {
-          lignesSep.splice(lignesSep.indexOf(ligne), 1); ligne.el.remove(); majReste();
+          lignesSep.splice(lignesSep.indexOf(ligne), 1); ligne.el.remove(); majReste(); majPret();
         } }, '✕'));
       lignesSep.push(ligne);
       zoneSeparee.append(ligne.el);
-      majReste();
+      majReste(); majPret();
       if (!l) sel.focus();
     }
 
@@ -99,12 +125,13 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
         catPrincipale.value = p.categorie + SEP + (p.sousCategorie || '');
         if (!catPrincipale.value) catPrincipale.value = p.categorie + SEP;
         suggestion.textContent = `Catégorie proposée selon « ${p.nom || commerce.value} » — modifiable.`;
-        majReste();
+        majReste(); majPret(true);
       }
     }
     commerce.addEventListener('change', proposer);
     commerce.addEventListener('input', () => { if (commerce.value.length >= 3) proposer(); });
     total.addEventListener('input', majReste);
+    date.addEventListener('input', () => majPret());
 
     if (edition) lignesTriees.slice(1).forEach(l => ajouterLigne(l));
     if (!edition && prerempli.commerce) setTimeout(proposer, 0);
@@ -122,10 +149,10 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       const lignes = [{ id: principale?.id, refId: principale?.refId, saisiPar: principale?.saisiPar, ...decouper(catPrincipale.value), montant: montantPrincipal }, ...autres]
         .filter((l, i) => i === 0 || l.montant);
 
-      // Dépense dans la catégorie d'un prêt détaillé : paiement supplémentaire ?
+      // Case bleue cochée : paiement supplémentaire sur le prêt choisi.
       let pretExtra = null;
-      if (!edition && type === 'depense' && lignes.length === 1) {
-        pretExtra = await demanderPretExtra(lignes[0].categorie, lignes[0].sousCategorie, t, date.value);
+      if (zonePret.style.display !== 'none' && casePret.checked && lignes.length === 1) {
+        pretExtra = pretsOfferts.find(p => p.id === choixPret.value) || pretsOfferts[0] || null;
         if (pretExtra) lignes[0].id = lignes[0].id || uuid();
       }
       let remplaceFixeId = null;
@@ -181,7 +208,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       h('label', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Montant total', historiqueTxt ? ' ' : null, historiqueTxt), total,
         automatique ? h('small', { class: 'aide' }, 'Ce changement vaut seulement pour ce paiement : les suivants gardent le montant défini dans l\'onglet Récurrents.') : null),
       champ(type === 'revenu' ? 'Provenance' : 'Commerce', commerce), datalist,
-      champ('Catégorie', catPrincipale), suggestion,
+      champ('Catégorie', catPrincipale), suggestion, zonePret,
       type === 'depense' ? h('div', {}, zoneSeparee, reste,
         h('button', { type: 'button', class: 'btn lien', onclick: () => ajouterLigne() }, '➕ Séparer dans une autre catégorie')) : null,
       champ('Date', date),
@@ -192,6 +219,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       edition && principale.saisiPar ? h('small', { class: 'aide centre' }, `Saisi par ${principale.saisiPar}`) : null,
       texteLu);
     corps.append(form);
+    majPret(true);
     if (!edition && !prerempli.montant) setTimeout(() => total.focus(), 250);
   }, { surFermer: () => { if (prerempli.image) URL.revokeObjectURL(prerempli.image); } }); // l'image est jetée
 }
