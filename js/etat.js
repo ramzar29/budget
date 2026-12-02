@@ -16,6 +16,7 @@ export async function charger() {
   ]);
   E.prets = prets;
   E.econVisible = !!(await getMeta('econVisible'));
+  E.accueil = (await getMeta('accueil')) || null; // [{ id, visible }] dans l'ordre (v2.02), null = par défaut
   E.transactions = transactions;
   E.categories = categories.sort((a, b) => (a.ordre ?? 999) - (b.ordre ?? 999));
   E.commerces = commerces;

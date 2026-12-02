@@ -1,5 +1,5 @@
 // Point d'entrée : démarrage, verrou, navigation et écrans Accueil / Mouvements / Année (Récurrents et Réglages : reglages.js).
-import { h, vider, toast, fermerDerniere } from './ui.js';
+import { h, vider, toast, fermerDerniere, feuille } from './ui.js';
 import { surChangement, getMeta, setMeta } from './db.js';
 import { E, charger, initialiserSiVide, materialiser, donneesCalc, icone, revenusAConfirmer, reglage } from './etat.js';
 import { calculerMois, calculerAnnee, argent, moisCourant, decalerMois, nomMois, nomMoisCourt, finDuMois, aujourdhui, ymd, versDate } from './calc.js';
@@ -8,7 +8,7 @@ import { nipDefini, verifierNip, biometrieActive, biometrieDisponible, deverroui
 import { ouvrirAjout, ecranTransactions, ouvrirConfirmations, ouvrirSaisie, rechercherEntrees, listeEntrees, estFixe } from './saisie.js';
 import { ecranReglages, ecranRecurrents, choisirMoi, demanderNouveauNip, configurerSync } from './reglages.js';
 import { ouvrirPhoto } from './ocr.js';
-import { ecranEcon, ecranPret } from './prets.js';
+import { ecranEcon, ecranPret, resumeEcon } from './prets.js';
 
 const racine = document.getElementById('app');
 const vue = { ecran: 'accueil', mois: moisCourant(), filtre: null };
@@ -263,13 +263,26 @@ function ecranAccueil() {
       m.epicerie.aVenir > 0 ? h('small', {}, ' (épicerie à venir déjà comptée)') : null);
   }
 
+  // Cartes de l'Accueil, dans l'ordre et selon les choix de ce téléphone (« ✏️ Personnaliser l'accueil »).
+  const cartes = {
+    confirmer: () => aConfirmer.length ? h('button', { class: 'bandeau', onclick: ouvrirConfirmations },
+      `💵 ${aConfirmer.length} revenu${aConfirmer.length > 1 ? 's' : ''} à confirmer`, h('span', {}, '›')) : null,
+    resume: () => carteResume(m, pct, signe, parJour),
+    rythme: () => vue.mois >= E.debut && vue.mois <= moisCourant() ? carteRythme(m) : null,
+    repartition: () => vue.mois >= E.debut ? carteRepartition(m) : null,
+    sixmois: () => carteSixMois(d),
+    avenir: () => moisActuel ? carteAVenir(d) : null,
+    econ: () => carteEcon()
+  };
   return h('div', {},
     selecteurMois(),
-    aConfirmer.length ? h('button', { class: 'bandeau', onclick: ouvrirConfirmations },
-      `💵 ${aConfirmer.length} revenu${aConfirmer.length > 1 ? 's' : ''} à confirmer`, h('span', {}, '›')) : null,
     vue.mois < E.debut ? h('p', { class: 'aide centre' }, `Le suivi commence en ${nomMois(E.debut)}.`) : null,
+    ...choixAccueil().filter(c => c.visible && cartes[c.id]).map(c => cartes[c.id]()),
+    h('button', { class: 'btn lien large', onclick: personnaliserAccueil }, '✏️ Personnaliser l\'accueil'));
+}
 
-    h('section', { class: 'carte resume ' + signe(m.restant) },
+function carteResume(m, pct, signe, parJour) {
+  return h('section', { class: 'carte resume ' + signe(m.restant) },
       h('small', {}, 'Restant ce mois'),
       h('div', { class: 'gros-montant' }, argent(m.restant)),
       h('div', { class: 'barre' }, h('span', { style: { width: pct + '%' } })),
@@ -280,12 +293,50 @@ function ecranAccueil() {
       m.epicerie.base && vue.mois >= E.debut ? h('div', { class: 'ligne-epicerie' },
         h('span', {}, `🛒 Épicerie : ${argent(m.epicerie.reel)} dépensés`),
         m.epicerie.aVenir > 0 ? h('span', {}, `~${argent(m.epicerie.aVenir)} à venir`) : null) : null,
-      parJour),
+      parJour);
+}
 
-    vue.mois >= E.debut && vue.mois <= moisCourant() ? carteRythme(m) : null,
-    vue.mois >= E.debut ? carteRepartition(m) : null,
-    carteSixMois(d),
-    moisActuel ? carteAVenir(d) : null);
+// ------------------------------------------------------------------ Accueil personnalisable (v2.02, propre au téléphone)
+const CARTES_ACCUEIL = [
+  ['confirmer', '💵 Revenus à confirmer'], ['resume', '💰 Restant ce mois'], ['rythme', '📈 Rythme du mois'],
+  ['repartition', '🍩 Où va l\'argent'], ['sixmois', '📊 Les 6 derniers mois'], ['avenir', '📅 À venir'],
+  ['econ', '🏦 Intérêts économisés']
+];
+/** Ordre et visibilité des cartes : choix enregistré, complété par les cartes ajoutées depuis (visibles par défaut). */
+function choixAccueil() {
+  const enreg = Array.isArray(E.accueil) ? E.accueil.filter(c => CARTES_ACCUEIL.some(([id]) => id === c.id)) : [];
+  const manquantes = CARTES_ACCUEIL.filter(([id]) => !enreg.some(c => c.id === id))
+    .map(([id]) => ({ id, visible: id === 'econ' ? E.econVisible : true }));
+  return [...enreg, ...manquantes];
+}
+function carteEcon() {
+  const r = resumeEcon();
+  if (!r) return null;
+  return h('button', { class: 'carte carte-pret', onclick: () => aller('econ') },
+    h('div', { class: 'pret-tete' }, h('strong', {}, '🏦 Intérêts économisés'), h('span', { class: 'chevron' }, '›')),
+    h('div', { class: 'deux-col' },
+      h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(r.verse))),
+      h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(r.total)))));
+}
+function personnaliserAccueil() {
+  feuille('✏️ Personnaliser l\'accueil', corps => {
+    const liste = choixAccueil();
+    const enregistrer = async () => { E.accueil = liste.map(c => ({ ...c })); await setMeta('accueil', E.accueil); dessiner(); dessinerListe(); };
+    const nomDe = id => CARTES_ACCUEIL.find(([k]) => k === id)[1];
+    const boite = h('div', {});
+    function dessinerListe() {
+      boite.replaceChildren(...liste.map((c, i) => h('div', { class: 'rangee carte-choix' + (c.visible ? '' : ' inactif') },
+        h('button', { class: 'choix-nom', 'aria-label': (c.visible ? 'Cacher ' : 'Afficher ') + nomDe(c.id), onclick: () => { c.visible = !c.visible; enregistrer(); } },
+          h('span', { class: 'chevron' }, c.visible ? '✓' : '○'), ' ', nomDe(c.id)),
+        h('span', { class: 'fleches' },
+          h('button', { class: 'btn-icone', 'aria-label': 'Monter', disabled: i === 0, onclick: () => { [liste[i - 1], liste[i]] = [liste[i], liste[i - 1]]; enregistrer(); } }, '↑'),
+          h('button', { class: 'btn-icone', 'aria-label': 'Descendre', disabled: i === liste.length - 1, onclick: () => { [liste[i + 1], liste[i]] = [liste[i], liste[i + 1]]; enregistrer(); } }, '↓')))));
+    }
+    dessinerListe();
+    corps.append(boite,
+      h('p', { class: 'aide' }, 'Touche une carte pour l\'afficher (✓) ou la cacher (○) ; les flèches changent l\'ordre. Ce choix ne touche que ce téléphone.'),
+      h('button', { class: 'btn secondaire large', onclick: async () => { liste.splice(0, liste.length, ...CARTES_ACCUEIL.map(([id]) => ({ id, visible: id === 'econ' ? E.econVisible : true }))); await enregistrer(); } }, 'Remettre par défaut'));
+  });
 }
 
 // ------------------------------------------------------------------ graphiques de l'Accueil (SVG)

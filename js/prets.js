@@ -508,3 +508,12 @@ export function demanderPretExtra(categorie, sousCategorie, montant, date) {
 export async function ajouterExtraDepuisDepense(pret, date, montant, transactionId) {
   await enregistrer({ id: uuid(), pretId: pret.id, genre: 'extra', date, montant, transactionId, note: '' });
 }
+
+/** Total des intérêts économisés et des paiements supplémentaires (carte de l'Accueil), ou null s'il n'y a aucun prêt. */
+export function resumeEcon() {
+  const prets = pretsListe();
+  if (!prets.length) return null;
+  let total = 0, verse = 0;
+  for (const p of prets) { const a = analyse(p.id, false); if (a) { total += a.economie; verse += verseExtra(a); } }
+  return { total, verse };
+}

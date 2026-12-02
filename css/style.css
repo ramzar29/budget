@@ -344,3 +344,10 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .rangee.statique { cursor: default; }
 .sections-pret { display: flex; flex-direction: column; gap: 10px; }
 .sections-pret .carte.reglage { margin: 0; }
+
+/* --- Accueil personnalisable (v2.02) */
+.carte-choix { padding: 6px 0; }
+.carte-choix .choix-nom { flex: 1; text-align: left; border: 0; background: none; font: inherit; color: inherit; padding: 8px 0; }
+.carte-choix.inactif .choix-nom { color: var(--doux); }
+.carte-choix .fleches { display: flex; gap: 4px; }
+.carte-choix .fleches button:disabled { opacity: .3; }
