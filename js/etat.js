@@ -29,7 +29,8 @@ export async function charger() {
   return E;
 }
 
-export const donneesCalc = () => ({ transactions: E.transactions, revenus: E.revenus, fixes: E.fixes, debut: E.debut, epicerie: epicerie() });
+export const donneesCalc = () => ({ transactions: E.transactions, revenus: E.revenus, fixes: E.fixes, debut: E.debut, epicerie: epicerie(),
+  interets: E.interetsMarge ? E.interetsMarge() : [] }); // intérêts des marges de crédit (prets.js, v2.04)
 /** Montant de base de l'épicerie (Réglages : epicerieMontant, epicerieFrequence = semaine | mois). */
 export const epicerie = () => ({ montant: Number(E.reglages.epicerieMontant) || 0, frequence: E.reglages.epicerieFrequence === 'mois' ? 'mois' : 'semaine' });
 
@@ -170,6 +171,7 @@ export function fixeCorrespondant(date, commerce, categorie, sousCategorie) {
 
 /** Crée dans Transactions les paies et dépenses fixes prévues jusqu'au mois courant. */
 export async function materialiser() {
+  if (E.majInteretsMarge) await E.majInteretsMarge();
   const occ = occurrencesAMaterialiser(donneesCalc());
   if (!occ.length) return;
   // Date de modification très ancienne : toute vraie modification (confirmation, Sheet) gagne.

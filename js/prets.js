@@ -5,8 +5,9 @@
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
 import { E, rafraichirPrevus, categoriesPar } from './etat.js';
 import { sauver, supprimer, uuid } from './db.js';
-import { argent, aujourdhui, montantFixe, normaliser } from './calc.js';
-import { ouvrirSaisie } from './saisie.js';
+import { argent, aujourdhui, montantFixe, normaliser, datesFixe, idFixe, decalerMois, moisCourant, historiqueDe, libelleFrequence, premierPaiement } from './calc.js';
+import { ouvrirSaisie, selectCategorie, decouper } from './saisie.js';
+import { blocQuand } from './quand.js';
 import { synchroniserBientot } from './sync.js';
 import { modifierFixe } from './reglages.js';
 import { analyser, apercu, soldeCalcule, depuisJour, versJour, valide, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
@@ -30,6 +31,37 @@ function rangee(texte, detail, onclick, droite = '›') {
 }
 
 export const pretsListe = () => E.prets.filter(r => r.genre === 'pret' && !r.supprime).sort((a, b) => String(a.nom).localeCompare(String(b.nom), 'fr'));
+export const estMarge = p => !!p && p.methode === 'marge';
+/** Dépenses fixes reliées : la 1re est celle de la fiche ; les suivantes sont les autres paiements d'une marge (v2.04). */
+export const idsFixes = p => String((p && p.fixeId) || '').split(',').map(s => s.trim()).filter(Boolean);
+/** Marge dont cette dépense fixe est un paiement secondaire (ou null). */
+export const margeDuPaiement = fixeId => E.prets.find(p => p.genre === 'pret' && !p.supprime && estMarge(p) && idsFixes(p).slice(1).includes(fixeId)) || null;
+const fixesDeMarge = p => idsFixes(p).map(id => E.fixes.find(f => f.id === id && !f.supprime)).filter(Boolean);
+
+/** Paiements d'une marge : Map jour → montant, tirée de ses dépenses fixes (montant réel si le paiement a été modifié ou retiré). */
+const memoPaiements = new Map();
+function paiementsMarge(pret) {
+  const fixes = fixesDeMarge(pret);
+  const ids = new Set(fixes.map(f => f.id));
+  const txs = E.transactions.filter(t => ids.has(t.refId));
+  const cle = JSON.stringify(fixes) + pret.date + txs.map(t => t.id + t.montant + t.supprime).join();
+  const m = memoPaiements.get(pret.id);
+  if (m && m.cle === cle) return m.map;
+  const parId = new Map(txs.map(t => [t.id, t]));
+  const map = new Map();
+  for (const f of fixes) {
+    for (let mois = pret.date.slice(0, 7), i = 0; i < 12 * 40; mois = decalerMois(mois, 1), i++) {
+      for (const d of datesFixe(f, mois)) {
+        if (d <= pret.date) continue;
+        const t = parId.get(idFixe(f, d));
+        const v = t ? (t.supprime ? 0 : Number(t.montant) || 0) : montantFixe(f, d);
+        if (v > 0) { const j = versJour(d); map.set(j, (map.get(j) || 0) + v); }
+      }
+    }
+  }
+  memoPaiements.set(pret.id, { cle, map });
+  return map;
+}
 const enfants = (pretId, genre) => E.prets.filter(r => r.pretId === pretId && r.genre === genre && !r.supprime);
 
 // Analyse gardée en mémoire tant que les données du prêt ne changent pas (l'écran se redessine souvent).
@@ -38,14 +70,24 @@ function analyse(pretId, detail = true) {
   // Un paiement supplémentaire dont la dépense a été supprimée dans Mouvements ne compte plus.
   const txSupprimee = id => { const t = E.transactions.find(x => x.id === id); return !!t && !!t.supprime; };
   const recs = E.prets.filter(r => (r.id === pretId || r.pretId === pretId) && !(r.genre === 'extra' && r.transactionId && txSupprimee(r.transactionId)));
-  const cle = aujourdhui() + '|' + detail + '|' + recs.map(r => r.id + r.modifieLe + r.supprime).join();
+  const pret = recs.find(r => r.id === pretId && r.genre === 'pret');
+  const paiements = estMarge(pret) ? paiementsMarge(pret) : null;
+  const cle = aujourdhui() + '|' + detail + '|' + recs.map(r => r.id + r.modifieLe + r.supprime + r.fixeId).join();
   const m = memo.get(pretId);
-  if (m && m.cle === cle) return m.a;
-  const a = analyser(recs, pretId, aujourdhui(), { detail });
-  memo.set(pretId, { cle, a });
+  if (m && m.cle === cle && m.paiements === paiements) return m.a;
+  const a = analyser(recs, pretId, aujourdhui(), { detail, paiements });
+  memo.set(pretId, { cle, a, paiements });
   return a;
 }
 
+/** Marge : « 3 semaines plus tôt » ; prêt : « 43 paiements de moins (≈ 10 mois) ». */
+function gain(a, x = a) {
+  if (!a.p.pret.marge) return tempsGagne(x.paiementsEnMoins, a.p.pret.frequence);
+  const j = x.joursGagnes || 0;
+  if (!j) return '';
+  const duree = j < 14 ? pluriel(j, 'jour') : j < 63 ? pluriel(Math.round(j / 7), 'semaine') : j < 730 ? `≈ ${Math.round(j / 30.44)} mois` : `≈ ${(j / 365.25).toFixed(1).replace('.', ',')} ans`;
+  return `remboursée ${duree} plus tôt`;
+}
 /** « 43 paiements de moins (≈ 10 mois) » */
 function tempsGagne(n, frequence) {
   if (!n) return '';
@@ -66,7 +108,7 @@ function ecartFinPrevue(a) {
 }
 /** Somme des paiements supplémentaires d'un prêt. */
 const verseExtra = a => Math.round(a.p.extras.reduce((s, e) => s + e.montant, 0) * 100) / 100;
-const finTexte = a => a.complet.finJamais ? 'jamais (le paiement ne couvre pas les intérêts)' : dateLongue(depuisJour(a.complet.fin));
+const finTexte = a => a.complet.finJamais ? (a.p.pret.marge ? 'jamais au rythme actuel des paiements' : 'jamais (le paiement ne couvre pas les intérêts)') : dateLongue(depuisJour(a.complet.fin));
 
 // ------------------------------------------------------------------ liste des prêts (lecture seule)
 /** Ligne d'information (non cliquable). */
@@ -95,12 +137,13 @@ export function ecranEcon(aller) {
   for (const { pret, a } of analyses) {
     const ecart = a && ecartFinPrevue(a);
     racine.append(h('button', { class: 'carte carte-pret', onclick: () => aller('pret', { pretId: pret.id }) },
-      h('div', { class: 'pret-tete' }, h('strong', {}, pret.nom || 'Prêt'), h('span', { class: 'chevron' }, '›')),
+      h('div', { class: 'pret-tete' }, h('strong', {}, (estMarge(pret) ? '💳 ' : '') + (pret.nom || 'Prêt')), h('span', { class: 'chevron' }, '›')),
       a ? h('div', { class: 'deux-col' },
         h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(verseExtra(a)))),
         h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie))),
         h('div', { class: 'pleine' }, h('small', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`), h('br'),
-          h('small', {}, 'Dernier paiement : ', finTexte(a)),
+          a.p.pret.marge ? h('small', {}, `Intérêts accumulés ce mois-ci : ${argent(a.complet.reperes[a.auj].accumule || 0)}`) : null, a.p.pret.marge ? h('br') : null,
+          h('small', {}, a.p.pret.marge ? 'Remboursée : ' : 'Dernier paiement : ', finTexte(a)),
           ecart ? h('small', { class: ecart.classe }, ' · ' + ecart.texte) : null))
         : h('p', { class: 'aide' }, 'Informations incomplètes — touche pour compléter.'),
       fixeDuPret(pret) ? null : h('small', { class: 'negatif' }, '⚠ Pas relié à une dépense fixe — touche pour le relier.')));
@@ -109,7 +152,7 @@ export function ecranEcon(aller) {
   return racine;
 }
 
-const fixeDuPret = pret => pret.fixeId ? E.fixes.find(f => f.id === pret.fixeId && !f.supprime) || null : null;
+export const fixeDuPret = pret => idsFixes(pret).length ? E.fixes.find(f => f.id === idsFixes(pret)[0] && !f.supprime) || null : null;
 
 // ------------------------------------------------------------------ détail d'un prêt (lecture seule + simulateur)
 export function ecranPret(pretId, aller) {
@@ -121,6 +164,7 @@ export function ecranPret(pretId, aller) {
     : h('button', { class: 'btn primaire large', onclick: () => relierPret(pret) }, '🔗 Relier à une dépense fixe');
   const a = analyse(pretId);
   const racine = h('div', {});
+  if (a && a.p.pret.marge) return ecranMarge(pret, a, racine, boutonModifier);
   if (!a) {
     racine.append(h('p', { class: 'aide' }, 'Il manque des informations (départ, solde ou paiement).'), boutonModifier);
     return racine;
@@ -149,18 +193,7 @@ export function ecranPret(pretId, aller) {
   racine.append(boutonModifier);
 
   // Simulateur (n'enregistre rien)
-  const sim = blocPrevision(pret, a);
-  const ajouterAuxDepenses = () => {
-    const m = lireMontant(sim.montant.value);
-    if (!m || m <= 0) return toast('Entre un montant', 'erreur');
-    if (!valide(sim.date.value) || sim.date.value <= pret.date) return toast('Date invalide', 'erreur');
-    const dette = categorieDette();
-    ouvrirSaisie({ type: 'depense', prerempli: { montant: m, date: sim.date.value, commerce: pret.nom || 'Prêt',
-      categorie: dette.categorie, sousCategorie: dette.sousCategorie, note: `Paiement extra – ${pret.nom || 'prêt'}`, pretId: pret.id } });
-  };
-  racine.append(section('🧮 Et si je payais…', h('div', { class: 'formulaire' }, champ('Montant', sim.montant), champ('Date', sim.date), sim.prevision,
-      h('button', { type: 'button', class: 'btn bouton-bleu large', onclick: ajouterAuxDepenses }, '✅ Ajouter ce paiement à mes dépenses')),
-    h('p', { class: 'aide' }, 'Simulation seulement : rien n\'est enregistré tant que tu n\'appuies pas sur le bouton bleu. Il ouvre la fenêtre de dépense déjà remplie.')));
+  ajouterSimulateur(racine, pret, a);
 
   // Paiements supplémentaires
   const lignesExtras = [...a.extras].reverse().map(e => ligne(`${dateCourte(e.date)} · ${argent(e.montant)}`,
@@ -178,6 +211,47 @@ export function ecranPret(pretId, aller) {
 
   // Tableau par année
   racine.append(section('📅 Tableau par année', tableauAnnees(a, freq)));
+  return racine;
+}
+
+/** Simulateur « Et si je payais… » (n'enregistre rien) + bouton bleu vers la fenêtre de dépense. */
+function ajouterSimulateur(racine, pret, a) {
+  const sim = blocPrevision(pret, a);
+  const ajouterAuxDepenses = () => {
+    const m = lireMontant(sim.montant.value);
+    if (!m || m <= 0) return toast('Entre un montant', 'erreur');
+    if (!valide(sim.date.value) || sim.date.value <= pret.date) return toast('Date invalide', 'erreur');
+    const dette = categorieDette();
+    ouvrirSaisie({ type: 'depense', prerempli: { montant: m, date: sim.date.value, commerce: pret.nom || 'Prêt',
+      categorie: dette.categorie, sousCategorie: dette.sousCategorie, note: `Paiement extra – ${pret.nom || 'prêt'}`, pretId: pret.id } });
+  };
+  racine.append(section('🧮 Et si je payais…', h('div', { class: 'formulaire' }, champ('Montant', sim.montant), champ('Date', sim.date), sim.prevision,
+      h('button', { type: 'button', class: 'btn bouton-bleu large', onclick: ajouterAuxDepenses }, '✅ Ajouter ce paiement à mes dépenses')),
+    h('p', { class: 'aide' }, 'Simulation seulement : rien n\'est enregistré tant que tu n\'appuies pas sur le bouton bleu. Il ouvre la fenêtre de dépense déjà remplie.')));
+}
+
+/** Écran d'une marge de crédit (lecture seule + simulateur). */
+function ecranMarge(pret, a, racine, boutonModifier) {
+  const rep = a.complet.reperes[a.auj];
+  const tauxActuel = enfants(pret.id, 'taux').sort((x, y) => x.date.localeCompare(y.date)).filter(t => t.date <= aujourdhui()).pop()
+    || enfants(pret.id, 'taux').sort((x, y) => x.date.localeCompare(y.date))[0];
+  racine.append(h('section', { class: 'carte' },
+    h('div', { class: 'deux-col' },
+      h('div', {}, h('small', {}, 'Solde aujourd\'hui (calculé)'), h('strong', {}, argent(rep.solde))),
+      h('div', {}, h('small', {}, 'Taux actuel'), h('strong', {}, tauxActuel ? pourcent(tauxActuel.taux) : '—'), h('small', { class: 'detail' }, 'chaque jour, sans intérêts sur les intérêts')),
+      h('div', {}, h('small', {}, 'Intérêts accumulés ce mois-ci'), h('strong', {}, argent(rep.accumule || 0)), h('small', { class: 'detail' }, 'prélevés le 1er du mois')),
+      h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie)), h('small', { class: 'detail' }, gain(a))),
+      h('div', { class: 'pleine' }, h('small', {}, 'Paiements : ' + (fixesDeMarge(pret).map(f => `${argent(montantFixe(f, aujourdhui()))} ${libelleFrequence(f.frequence).toLowerCase()}`).join(' + ') || 'aucun')))),
+    h('div', { class: 'ligne-parjour' }, `🏁 Remboursée : ${finTexte(a)}`)));
+  racine.append(boutonModifier);
+  ajouterSimulateur(racine, pret, a);
+  const lignesExtras = [...a.extras].reverse().map(e => ligne(`${dateCourte(e.date)} · ${argent(e.montant)}`, `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`));
+  racine.append(section('💸 Paiements supplémentaires', ...(lignesExtras.length ? lignesExtras : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])));
+  const retraits = enfants(pret.id, 'retrait').sort((x, y) => y.date.localeCompare(x.date));
+  if (retraits.length) racine.append(section('➕ Retraits sur la marge', ...retraits.map(r => ligne(`${dateCourte(r.date)} · ${argent(r.montant)}`, r.note || 'Retrait'))));
+  const mensuels = a.complet.mensuels.filter(m => depuisJour(m.jour) <= aujourdhui()).slice(-6).reverse();
+  if (mensuels.length) racine.append(section('💵 Intérêts prélevés', ...mensuels.map(m => ligne(`${dateCourte(depuisJour(m.jour))} · ${argent(m.interet)}`, 'Prélevés dans le compte'))));
+  racine.append(section('📅 Tableau par année', tableauAnnees(a, 'mensuel')));
   return racine;
 }
 
@@ -232,8 +306,8 @@ function blocPrevision(pret, a, autofocus = false) {
     prevision.replaceChildren(
       h('div', { class: 'gros-economie' }, `−${argent(r.economie)}`), h('small', {}, 'd\'intérêts économisés'),
       h('ul', {},
-        r.paiementsEnMoins ? h('li', {}, tempsGagne(r.paiementsEnMoins, a.p.pret.frequence)) : null,
-        h('li', {}, `Dernier paiement : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
+        gain(a, r) ? h('li', {}, gain(a, r)) : null,
+        h('li', {}, `${a.p.pret.marge ? 'Remboursée' : 'Dernier paiement'} : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
         r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
         h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
   };
@@ -257,7 +331,7 @@ function ajouterExtra(pret, a, apres) {
         const tid = uuid();
         await sauver('Transactions', {
           id: tid, factureId: tid, date: date.value, mois: date.value.slice(0, 7), type: 'depense',
-          categorie: pret.categorie || 'Logement', sousCategorie: pret.sousCategorie || '', commerce: pret.nom || 'Prêt',
+          ...categorieDepense(pret), commerce: pret.nom || 'Prêt',
           montant: m, source: 'pret', refId: pret.id, statut: 'confirme', saisiPar: E.moi, note: 'Paiement supplémentaire', historiqueMontant: ''
         });
         extra.transactionId = tid;
@@ -270,9 +344,16 @@ function ajouterExtra(pret, a, apres) {
       champ('Montant', montant),
       champ('Date', date),
       prevision,
-      h('label', { class: 'case' }, depense, `Ajouter aussi comme dépense (${pret.categorie || 'Logement'}${pret.sousCategorie ? ' › ' + pret.sousCategorie : ''})`),
+      h('label', { class: 'case' }, depense, `Ajouter aussi comme dépense (${categorieDepense(pret).categorie}${categorieDepense(pret).sousCategorie ? ' › ' + categorieDepense(pret).sousCategorie : ''})`),
       h('div', { class: 'rangee-boutons' }, h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
   });
+}
+
+/** Catégorie d'une dépense de paiement (prêt : la sienne ; marge : celle de sa dépense fixe principale). */
+function categorieDepense(pret) {
+  const f = estMarge(pret) ? fixeDuPret(pret) : null;
+  if (f) return { categorie: f.categorie, sousCategorie: f.sousCategorie || '' };
+  return { categorie: pret.categorie || 'Logement', sousCategorie: pret.sousCategorie || '' };
 }
 
 function voirExtra(pret, e, apres) {
@@ -281,7 +362,7 @@ function voirExtra(pret, e, apres) {
     corps.append(
       h('p', {}, h('strong', {}, `${argent(e.montant)} le ${dateLongue(e.date)}`)),
       h('p', {}, `Intérêts économisés : `, h('strong', { class: 'positif' }, argent(e.economie)),
-        e.paiementsEnMoins ? ` · ${pluriel(e.paiementsEnMoins, 'paiement')} de moins` : ''),
+        estMarge(pret) ? (e.joursGagnes ? ' · ' + pluriel(e.joursGagnes, 'jour') + ' plus tôt' : '') : e.paiementsEnMoins ? ` · ${pluriel(e.paiementsEnMoins, 'paiement')} de moins` : ''),
       h('p', { class: 'aide' }, 'L\'économie de chaque paiement est calculée en plus des paiements faits avant lui, jusqu\'à la fin du prêt '
         + '(avec le taux actuel pour la suite).'),
       h('p', { class: 'aide' }, tx ? 'Une dépense correspondante est dans ton budget.' : 'Aucune dépense liée dans le budget.'),
@@ -306,7 +387,8 @@ function modifierTaux(pret, t, apres) {
     const date = h('input', { type: 'date', value: t ? t.date : aujourdhui() });
     const taux = h('input', { type: 'text', inputmode: 'decimal', value: t ? String(t.taux).replace('.', ',') : '', placeholder: '4,515' });
     const precedent = enfants(pret.id, 'taux').sort((x, y) => y.date.localeCompare(x.date))[0];
-    const methode = selectMethode(t ? t.methode : precedent ? precedent.methode : 'jour');
+    const methode = selectMethode(estMarge(pret) ? 'jour' : t ? t.methode : precedent ? precedent.methode : 'jour');
+    if (estMarge(pret)) methode.disabled = true;
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
       const v = lireTaux(taux.value);
@@ -336,7 +418,7 @@ function modifierAjustement(pret, r, apres) {
     const compare = h('p', { class: 'aide' });
     const majCompare = () => {
       if (!valide(date.value) || date.value <= pret.date) { compare.textContent = ''; return; }
-      const c = soldeCalcule(E.prets.filter(x => x.id === pret.id || x.pretId === pret.id), pret.id, date.value);
+      const c = soldeCalcule(E.prets.filter(x => x.id === pret.id || x.pretId === pret.id), pret.id, date.value, estMarge(pret) ? paiementsMarge(pret) : null);
       const v = lireMontant(solde.value);
       compare.textContent = c === null ? '' : `Solde calculé par l'app à cette date : ${argent(c)}` + (v ? ` (écart ${argent(v - c)})` : '');
     };
@@ -367,7 +449,7 @@ function modifierAjustement(pret, r, apres) {
 /** Fréquences que le calcul des intérêts sait faire. */
 export const FREQ_PRET = ['hebdo', '2sem', 'mensuel'];
 /** Prêt détaillé relié à une dépense fixe (ou null). */
-export const pretDeFixe = fixeId => E.prets.find(p => p.genre === 'pret' && !p.supprime && p.fixeId === fixeId) || null;
+export const pretDeFixe = fixeId => E.prets.find(p => p.genre === 'pret' && !p.supprime && idsFixes(p)[0] === fixeId) || null;
 
 /** Enregistre dans Prets et met aussi E.prets à jour tout de suite (la fiche ouverte se redessine sans attendre). */
 async function enregistrer(recs) {
@@ -375,6 +457,7 @@ async function enregistrer(recs) {
   await sauver('Prets', liste);
   const quand = new Date().toISOString();
   E.prets = E.prets.filter(x => !liste.some(r => r.id === x.id)).concat(liste.map(r => ({ supprime: false, ...r, modifieLe: quand })));
+  await majInteretsMarge();
   synchroniserBientot();
 }
 async function retirer(ids) {
@@ -382,6 +465,7 @@ async function retirer(ids) {
   await supprimer('Prets', ids);
   const quand = new Date().toISOString();
   E.prets = E.prets.map(x => ids.includes(x.id) ? { ...x, supprime: true, modifieLe: quand } : x);
+  await majInteretsMarge();
   synchroniserBientot();
 }
 
@@ -415,7 +499,7 @@ export async function enregistrerPretDeFixe(fx, pret, v, paiement) {
   const id = pret ? pret.id : uuid();
   await enregistrer({ ...(pret || {}), id, pretId: id, genre: 'pret', nom: fx.nom, date: v.date, montant: v.montant, paiement,
     frequence: fx.frequence, reference: fx.dateReference, categorie: fx.categorie, sousCategorie: fx.sousCategorie,
-    renouvellement: v.renouvellement, finPrevue: v.finPrevue, fixeId: fx.id });
+    renouvellement: v.renouvellement, finPrevue: v.finPrevue, fixeId: fx.id, methode: '' });
   if (!pret) await enregistrer({ id: uuid(), pretId: id, genre: 'taux', date: v.date, taux: v.taux, methode: v.methode });
   return id;
 }
@@ -515,7 +599,8 @@ export function categorieDette() {
 export function pretsPourDepense(categorie, sousCategorie, date) {
   const tous = pretsListe().filter(p => !date || date > p.date);
   if (estDette(sousCategorie)) return { prets: tous, coche: true };
-  return { prets: tous.filter(p => p.categorie === categorie && (p.sousCategorie || '') === (sousCategorie || '')), coche: false };
+  const memeCat = (c, s) => c === categorie && (s || '') === (sousCategorie || '');
+  return { prets: tous.filter(p => estMarge(p) ? fixesDeMarge(p).some(f => memeCat(f.categorie, f.sousCategorie)) : memeCat(p.categorie, p.sousCategorie)), coche: false };
 }
 export async function ajouterExtraDepuisDepense(pret, date, montant, transactionId) {
   await enregistrer({ id: uuid(), pretId: pret.id, genre: 'extra', date, montant, transactionId, note: '' });
@@ -529,3 +614,194 @@ export function resumeEcon() {
   for (const p of prets) { const a = analyse(p.id, false); if (a) { total += a.economie; verse += verseExtra(a); } }
   return { total, verse };
 }
+
+// ------------------------------------------------------------------ marge de crédit (v2.04)
+const estInteretsEtFrais = s => normaliser(s).replace(/[^a-z ]/g, '').trim() === 'interets et frais';
+/** Catégorie « Intérêts et frais » de la liste (Finances par défaut). */
+function categorieInterets() {
+  for (const [c, sous] of categoriesPar('depense')) { const s = sous.find(estInteretsEtFrais); if (s) return { categorie: c, sousCategorie: s }; }
+  return { categorie: 'Finances', sousCategorie: 'Intérêts et frais' };
+}
+
+/** Champs propres à la marge : point de départ, solde, taux de départ, catégorie des intérêts. */
+export function champsMarge(pret) {
+  const depart = h('input', { type: 'date', value: pret ? pret.date : aujourdhui() });
+  const solde = champMontant(pret ? pret.montant : '');
+  const taux = h('input', { type: 'text', inputmode: 'decimal', placeholder: '7,2' });
+  const ci = pret && pret.categorie ? { categorie: pret.categorie, sousCategorie: pret.sousCategorie } : categorieInterets();
+  const cat = selectCategorie('depense', ci.categorie + SEP + (ci.sousCategorie || ''));
+  const element = h('div', { class: 'bloc-quand' }, h('span', { class: 'titre-bloc' }, '💳 Marge de crédit'),
+    champ('Point de départ', depart, 'Une date de ton relevé.'),
+    champ('Solde à cette date', solde, 'Le montant dû à la fin de cette journée (sans les intérêts).'),
+    pret ? null : champ('Taux annuel (%)', taux, 'Les changements de taux s\'ajoutent ensuite.'),
+    champ('Catégorie des intérêts', cat, 'Le 1er du mois, les intérêts du mois précédent apparaissent dans Mouvements dans cette catégorie.'));
+  function lire() {
+    const s = lireMontant(solde.value), t = lireTaux(taux.value);
+    if (!valide(depart.value)) return { erreur: 'Marge : date du point de départ invalide' };
+    if (s === null || s < 0) return { erreur: 'Marge : solde invalide' };
+    if (!pret && (t === null || t < 0 || t > 40)) return { erreur: 'Marge : taux invalide' };
+    if (!cat.value) return { erreur: 'Marge : choisis la catégorie des intérêts' };
+    return { date: depart.value, montant: s, taux: t, ...decouper(cat.value) };
+  }
+  return { element, lire };
+}
+
+/** Enregistre la marge d'une dépense fixe (paiement principal) ; garde ses autres paiements. */
+export async function enregistrerMargeDeFixe(fx, pret, v) {
+  const id = pret ? pret.id : uuid();
+  const autres = pret && estMarge(pret) ? idsFixes(pret).slice(1) : [];
+  await enregistrer({ ...(pret || {}), id, pretId: id, genre: 'pret', methode: 'marge', nom: fx.nom, date: v.date, montant: v.montant,
+    paiement: '', frequence: '', reference: '', renouvellement: '', finPrevue: '', categorie: v.categorie, sousCategorie: v.sousCategorie,
+    fixeId: [fx.id, ...autres].join(',') });
+  if (!pret) await enregistrer({ id: uuid(), pretId: id, genre: 'taux', date: v.date, taux: v.taux, methode: 'jour' });
+  return id;
+}
+/** Retire une marge : ses données et ses paiements secondaires (dépenses fixes). Les dépenses du budget restent. */
+export async function retirerMarge(pret) {
+  for (const fid of idsFixes(pret).slice(1)) {
+    await supprimer('DepensesFixes', fid);
+    E.fixes = E.fixes.filter(x => x.id !== fid);
+    await rafraichirPrevus(fid);
+  }
+  await retirerPret(pret.id);
+}
+
+/** Sections de la fiche d'une marge : paiements, paiements supplémentaires, retraits, taux, relevés. */
+export function sectionsMarge(pretId) {
+  const boite = h('div', { class: 'sections-pret' });
+  const dessiner = () => {
+    const pret = E.prets.find(r => r.id === pretId && !r.supprime);
+    boite.replaceChildren();
+    if (!pret) return;
+    const a = analyse(pretId);
+    const [principal, ...autres] = fixesDeMarge(pret);
+    const descr = f => `${argent(montantFixe(f, aujourdhui()))} · ${libelleFrequence(f.frequence)}${premierPaiement(f) ? ' · dès le ' + premierPaiement(f) : ''}`;
+    boite.append(
+      a ? h('div', { class: 'ligne-total' }, h('span', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`),
+        h('strong', { class: 'positif' }, `−${argent(a.economie)} d'intérêts`)) : null,
+      section('💸 Paiements',
+        principal ? ligne(`1. ${descr(principal)}`, 'Montant et 📅 Quand ? plus haut dans cette fiche') : null,
+        ...autres.map((f, i) => rangee(`${i + 2}. ${descr(f)}`, f.nom, () => modifierPaiementMarge(pret, f, dessiner))),
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierPaiementMarge(pret, null, dessiner) }, '➕ Ajouter un paiement'),
+        h('p', { class: 'aide' }, 'Chaque paiement a son montant et sa fréquence, et apparaît dans Mouvements. Ex. : un virement le lundi et un le jeudi.')),
+      a ? h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire') : null,
+      a ? section('💸 Paiements supplémentaires', ...(a.extras.length ? [...a.extras].reverse().map(e => rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
+        `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`, () => voirExtra(pret, e, dessiner))) : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])) : null,
+      section('➕ Retraits sur la marge', ...enfants(pretId, 'retrait').sort((x, y) => y.date.localeCompare(x.date))
+        .map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, r.note || 'Le solde augmente', () => modifierRetrait(pret, r, dessiner))),
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierRetrait(pret, null, dessiner) }, '➕ Retrait sur la marge'),
+        h('p', { class: 'aide' }, 'Quand tu reprends de l\'argent sur la marge. Le retrait n\'apparaît pas dans Mouvements.')),
+      section('📈 Taux', ...enfants(pretId, 'taux').sort((x, y) => y.date.localeCompare(x.date)).map(t => rangee(`${pourcent(t.taux)} · chaque jour`, `à partir du ${dateLongue(t.date)}`, () => modifierTaux(pret, t, dessiner))),
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierTaux(pret, null, dessiner) }, '➕ Changement de taux')),
+      section('🧾 Ajuster au relevé', ...enfants(pretId, 'ajustement').sort((x, y) => y.date.localeCompare(x.date)).map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé', () => modifierAjustement(pret, r, dessiner))),
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierAjustement(pret, null, dessiner) }, '➕ Entrer le solde d\'un relevé')));
+  };
+  dessiner();
+  return boite;
+}
+
+/** Ajouter ou modifier un paiement secondaire d'une marge (dépense fixe reliée). */
+function modifierPaiementMarge(pret, f, apres) {
+  const nouveau = !f;
+  const principal = fixeDuPret(pret);
+  const n = idsFixes(pret).length + 1;
+  f = f || { id: uuid(), nom: `${pret.nom} – paiement ${n}`, categorie: principal ? principal.categorie : 'Finances', sousCategorie: principal ? principal.sousCategorie : '',
+    montant: '', frequence: 'hebdo', moisPaiement: '', motsCles: '', actif: true, dateReference: '', historique: '[]', jourOuvrable: '' };
+  feuille(nouveau ? '➕ Ajouter un paiement' : 'Paiement de la marge', (corps, fermer) => {
+    const hist = historiqueDe(f);
+    const montant = champMontant(nouveau ? '' : montantFixe(f, aujourdhui()));
+    const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
+    const quand = blocQuand(f);
+    corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
+      e.preventDefault();
+      const m = lireMontant(montant.value);
+      if (!(m > 0)) return toast('Montant invalide', 'erreur');
+      const q = quand.lire();
+      if (q.erreur) return toast(q.erreur, 'erreur');
+      let h2 = hist.length ? hist : [{ du: '2000-01-01', montant: m }];
+      if (!nouveau && m !== montantFixe({ ...f, historique: h2, frequence: q.frequence }, aPartirDu.value)) {
+        h2 = h2.filter(x => x.du < aPartirDu.value).concat([{ du: aPartirDu.value, montant: m }]);
+        if (!h2.length || h2[0].du > '2000-01-01') h2.unshift({ du: '2000-01-01', montant: hist.length ? hist[0].montant : m });
+      }
+      const p = principal || {};
+      const rec = { ...f, categorie: p.categorie || f.categorie, sousCategorie: p.sousCategorie || f.sousCategorie, montant: h2[h2.length - 1].montant, ...q, historique: JSON.stringify(h2) };
+      await sauver('DepensesFixes', rec);
+      E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
+      await rafraichirPrevus(rec.id);
+      if (nouveau) await enregistrer({ ...pret, fixeId: [...idsFixes(pret), rec.id].join(',') });
+      else await majInteretsMarge();
+      fermer(); toast('Paiement enregistré ✓');
+      if (apres) apres();
+    } },
+      quand.element,
+      champ('Montant par paiement', montant),
+      nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les paiements avant cette date gardent l\'ancien montant.'),
+      h('div', { class: 'rangee-boutons' },
+        nouveau ? null : h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+          if (!await confirmer('Retirer ce paiement ? Les paiements déjà passés restent dans Mouvements.', { oui: 'Retirer', danger: true })) return;
+          await supprimer('DepensesFixes', f.id);
+          E.fixes = E.fixes.filter(x => x.id !== f.id);
+          await rafraichirPrevus(f.id);
+          await enregistrer({ ...pret, fixeId: idsFixes(pret).filter(id => id !== f.id).join(',') });
+          fermer(); if (apres) apres();
+        } }, 'Retirer'),
+        h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
+  });
+}
+
+/** Retrait sur la marge : le solde augmente à cette date (rien dans Mouvements). */
+function modifierRetrait(pret, r, apres) {
+  feuille(r ? 'Retrait sur la marge' : '➕ Retrait sur la marge', (corps, fermer) => {
+    const date = h('input', { type: 'date', value: r ? r.date : aujourdhui(), min: pret.date });
+    const montant = champMontant(r ? r.montant : '');
+    const note = h('input', { type: 'text', value: r ? r.note || '' : '', placeholder: 'Facultatif' });
+    corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
+      e.preventDefault();
+      const m = lireMontant(montant.value);
+      if (!(m > 0)) return toast('Montant invalide', 'erreur');
+      if (!valide(date.value) || date.value <= pret.date) return toast('La date doit être après le point de départ', 'erreur');
+      await enregistrer({ ...(r || { id: uuid(), pretId: pret.id, genre: 'retrait' }), date: date.value, montant: m, note: note.value.trim() });
+      fermer(); toast('Retrait enregistré ✓');
+      if (apres) apres();
+    } },
+      champ('Date', date), champ('Montant', montant), champ('Note', note),
+      h('div', { class: 'rangee-boutons' },
+        r ? h('button', { type: 'button', class: 'btn danger', onclick: async () => { await retirer([r.id]); fermer(); if (apres) apres(); } }, 'Supprimer') : null,
+        h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
+  });
+}
+
+// ---------- intérêts de la marge dans Mouvements : une dépense prévue le 1er de chaque mois
+/** Occurrences « Intérêts – marge » (jusqu'à 2 ans plus loin), lues par donneesCalc() → calc.occurrences(). */
+function interetsMarge() {
+  const res = [];
+  const limite = decalerMois(moisCourant(), 24);
+  for (const pret of pretsListe().filter(estMarge)) {
+    const a = analyse(pret.id, false);
+    if (!a) continue;
+    for (const m of a.complet.mensuels) {
+      const date = depuisJour(m.jour), mois = date.slice(0, 7);
+      if (mois > limite || !(m.interet > 0)) continue;
+      const id = `int-${pret.id}-${mois}`;
+      res.push({ id, factureId: id, date, mois, type: 'depense', categorie: pret.categorie || 'Finances', sousCategorie: pret.sousCategorie || '',
+        commerce: `Intérêts – ${pret.nom || 'marge'}`, montant: m.interet, source: 'fixe', refId: pret.id, statut: 'prevu', saisiPar: '',
+        note: 'Calculé par l\'app (marge de crédit)' });
+    }
+  }
+  return res;
+}
+/** Met à jour les intérêts déjà créés dans Transactions (encore « prévus ») quand la marge change. */
+async function majInteretsMarge() {
+  const occ = new Map(interetsMarge().map(o => [o.id, o]));
+  const maj = [];
+  for (const t of E.transactions) {
+    if (t.supprime || t.statut !== 'prevu' || !String(t.id).startsWith('int-')) continue;
+    const o = occ.get(t.id);
+    if (!o) maj.push({ ...t, supprime: true });
+    else if (o.montant !== Number(t.montant) || o.categorie !== t.categorie || o.sousCategorie !== t.sousCategorie || o.commerce !== t.commerce)
+      maj.push({ ...t, montant: o.montant, categorie: o.categorie, sousCategorie: o.sousCategorie, commerce: o.commerce });
+  }
+  if (maj.length) { await sauver('Transactions', maj); synchroniserBientot(); }
+}
+E.interetsMarge = interetsMarge;
+E.majInteretsMarge = majInteretsMarge;

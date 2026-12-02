@@ -273,6 +273,7 @@ export function occurrences(donnees, moisTxt) {
       });
     }
   }
+  for (const o of donnees.interets || []) if (o.mois === moisTxt) occ.push({ ...o }); // intérêts d'une marge de crédit, le 1er
   return occ;
 }
 
