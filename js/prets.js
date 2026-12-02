@@ -37,6 +37,8 @@ export const idsFixes = p => String((p && p.fixeId) || '').split(',').map(s => s
 /** Marge dont cette dépense fixe est un paiement secondaire (ou null). */
 export const margeDuPaiement = fixeId => E.prets.find(p => p.genre === 'pret' && !p.supprime && estMarge(p) && idsFixes(p).slice(1).includes(fixeId)) || null;
 const fixesDeMarge = p => idsFixes(p).map(id => E.fixes.find(f => f.id === id && !f.supprime)).filter(Boolean);
+/** « 100,00 $ chaque semaine + 150,00 $ chaque semaine » (ligne unique de la marge dans Récurrents, v2.05). */
+export const resumeMarge = p => fixesDeMarge(p).map(f => `${argent(montantFixe(f, aujourdhui()))} ${libelleFrequence(f.frequence).toLowerCase()}`).join(' + ');
 
 /** Paiements d'une marge : Map jour → montant, tirée de ses dépenses fixes (montant réel si le paiement a été modifié ou retiré). */
 const memoPaiements = new Map();
@@ -681,7 +683,7 @@ export function sectionsMarge(pretId) {
         h('strong', { class: 'positif' }, `−${argent(a.economie)} d'intérêts`)) : null,
       section('💸 Paiements',
         principal ? ligne(`1. ${descr(principal)}`, 'Montant et 📅 Quand ? plus haut dans cette fiche') : null,
-        ...autres.map((f, i) => rangee(`${i + 2}. ${descr(f)}`, f.nom, () => modifierPaiementMarge(pret, f, dessiner))),
+        ...autres.map((f, i) => rangee(`${i + 2}. ${descr(f)}`, 'Touche pour modifier ou retirer', () => modifierPaiementMarge(pret, f, dessiner))),
         h('button', { type: 'button', class: 'btn lien', onclick: () => modifierPaiementMarge(pret, null, dessiner) }, '➕ Ajouter un paiement'),
         h('p', { class: 'aide' }, 'Chaque paiement a son montant et sa fréquence, et apparaît dans Mouvements. Ex. : un virement le lundi et un le jeudi.')),
       a ? h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire') : null,
@@ -704,8 +706,7 @@ export function sectionsMarge(pretId) {
 function modifierPaiementMarge(pret, f, apres) {
   const nouveau = !f;
   const principal = fixeDuPret(pret);
-  const n = idsFixes(pret).length + 1;
-  f = f || { id: uuid(), nom: `${pret.nom} – paiement ${n}`, categorie: principal ? principal.categorie : 'Finances', sousCategorie: principal ? principal.sousCategorie : '',
+  f = f || { id: uuid(), nom: pret.nom, categorie: principal ? principal.categorie : 'Finances', sousCategorie: principal ? principal.sousCategorie : '',
     montant: '', frequence: 'hebdo', moisPaiement: '', motsCles: '', actif: true, dateReference: '', historique: '[]', jourOuvrable: '' };
   feuille(nouveau ? '➕ Ajouter un paiement' : 'Paiement de la marge', (corps, fermer) => {
     const hist = historiqueDe(f);
@@ -724,7 +725,7 @@ function modifierPaiementMarge(pret, f, apres) {
         if (!h2.length || h2[0].du > '2000-01-01') h2.unshift({ du: '2000-01-01', montant: hist.length ? hist[0].montant : m });
       }
       const p = principal || {};
-      const rec = { ...f, categorie: p.categorie || f.categorie, sousCategorie: p.sousCategorie || f.sousCategorie, montant: h2[h2.length - 1].montant, ...q, historique: JSON.stringify(h2) };
+      const rec = { ...f, nom: p.nom || pret.nom, categorie: p.categorie || f.categorie, sousCategorie: p.sousCategorie || f.sousCategorie, montant: h2[h2.length - 1].montant, ...q, historique: JSON.stringify(h2) };
       await sauver('DepensesFixes', rec);
       E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
       await rafraichirPrevus(rec.id);
@@ -792,6 +793,17 @@ function interetsMarge() {
 }
 /** Met à jour les intérêts déjà créés dans Transactions (encore « prévus ») quand la marge change. */
 async function majInteretsMarge() {
+  for (const pret of pretsListe().filter(estMarge)) {
+    const [principal, ...autres] = fixesDeMarge(pret);
+    if (!principal) continue;
+    for (const f of autres) {
+      if (f.nom === principal.nom && f.categorie === principal.categorie && (f.sousCategorie || '') === (principal.sousCategorie || '')) continue;
+      const rec = { ...f, nom: principal.nom, categorie: principal.categorie, sousCategorie: principal.sousCategorie };
+      await sauver('DepensesFixes', rec);
+      E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
+      await rafraichirPrevus(rec.id);
+    }
+  }
   const occ = new Map(interetsMarge().map(o => [o.id, o]));
   const maj = [];
   for (const t of E.transactions) {

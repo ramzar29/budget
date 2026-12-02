@@ -5,7 +5,7 @@ import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
 import { blocQuand } from './quand.js';
-import { FREQ_PRET, pretDeFixe, champsPret, sectionsPret, enregistrerPretDeFixe, retirerPret, estMarge, margeDuPaiement, fixeDuPret,
+import { FREQ_PRET, pretDeFixe, champsPret, sectionsPret, enregistrerPretDeFixe, retirerPret, estMarge, margeDuPaiement, fixeDuPret, resumeMarge,
   champsMarge, sectionsMarge, enregistrerMargeDeFixe, retirerMarge } from './prets.js';
 import qrcode from './qrcode.js'; // copie locale (aucun site externe : le code QR contient le jeton)
 import { definirNip, verifierNip, biometrieDisponible, biometrieActive, activerBiometrie, desactiverBiometrie } from './lock.js';
@@ -73,7 +73,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.04'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.05'));
   return racine;
 }
 
@@ -93,8 +93,10 @@ export function ecranRecurrents(rafraichir) {
   racine.append(section('💵 Revenus récurrents', ...revs,
     h('button', { class: 'btn lien', onclick: () => modifierRevenu(null, rafraichir) }, '➕ Ajouter un revenu récurrent')));
 
-  const fixes = E.fixes.map(f => rangee(f.nom + marqueOuvrable(f),
-    `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${etiquettePret(f)}`,
+  // Une marge de crédit = une seule ligne, même avec plusieurs paiements (v2.05).
+  const fixes = E.fixes.filter(f => !margeDuPaiement(f.id)).map(f => rangee(f.nom + marqueOuvrable(f),
+    estMarge(pretDeFixe(f.id)) ? `${resumeMarge(pretDeFixe(f.id))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${etiquettePret(f)}`
+    : `${libelleFrequence(f.frequence)}${premierPaiement(f) ? ` · dès le ${premierPaiement(f)}` : ''} · ${argent(montantFixe(f, aujourdhui()))} · ${f.categorie}${f.actif === false ? ' · inactif' : ''}${etiquettePret(f)}`,
     () => modifierFixe(f, rafraichir), '›', f.actif === false ? 'inactif' : ''));
   racine.append(section('📌 Dépenses fixes', ...fixes,
     h('button', { class: 'btn lien', onclick: () => modifierFixe(null, rafraichir) }, '➕ Ajouter une dépense fixe')));
@@ -425,7 +427,7 @@ export function modifierFixe(f, rafraichir) {
       if (changeDeType) await (typeActuel === 'marge' ? retirerMarge(pret) : retirerPret(pret.id));
       const garde = changeDeType ? null : pret;
       if (choix === 'pret') await enregistrerPretDeFixe(rec, garde, lp, montantFixe(rec, aujourdhui()));
-      else if (choix === 'marge') await enregistrerMargeDeFixe(rec, garde, lp);
+      else if (choix === 'marge') { await enregistrerMargeDeFixe(rec, garde, lp); if (E.majInteretsMarge) await E.majInteretsMarge(); }
       fermer(); rafraichir(); toast(choix === 'marge' ? 'Marge enregistrée ✓' : estPret ? 'Prêt enregistré ✓' : 'Dépense fixe enregistrée ✓');
       if (estPret && !garde) modifierFixe(rec, rafraichir); // rouvre pour les paiements, taux et relevés
     } },
