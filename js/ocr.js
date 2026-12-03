@@ -271,6 +271,9 @@ function choisirFichier(camera) {
   entree.click();
 }
 
+/** Lit une photo déjà prise (caméra de l'app Facture). */
+export const lirePhoto = photo => lire(photo);
+
 async function lire(fichier) {
   // Aperçu en mémoire seulement (jamais enregistré) ; libéré à la fermeture du formulaire.
   const image = URL.createObjectURL(fichier);
