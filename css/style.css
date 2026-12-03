@@ -378,3 +378,29 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 
 /* v2.08 : paiements extra d'avant une remise à zéro */
 .avant-remise { opacity: .5; }
+
+/* v2.09 : photo de facture, « 🎯 Montrer » et zone encerclée */
+.outil-photo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px 0 4px; }
+.outil-photo small { color: var(--doux); font-size: .82rem; }
+.outil-photo.bon small { color: var(--positif); }
+.outil-photo.doute small { color: var(--doute); font-weight: 600; }
+.outil-photo.aide small { display: none; }
+.btn-montrer { border: 1px solid var(--bleu-bord); background: var(--bleu-fond); color: var(--bleu-texte); border-radius: 10px; padding: 8px 12px;
+  font: inherit; font-size: .85rem; font-weight: 600; white-space: nowrap; min-height: 40px; }
+.outil-photo.aide .btn-montrer { flex: 1; border-width: 2px; padding: 12px; font-size: .95rem; white-space: normal; }
+:root { --doute: #a35200; }
+@media (prefers-color-scheme: dark) { :root { --doute: #f0a860; } }
+.encercler { color: #fff; }
+.encercler-tete { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; }
+.encercler-tete strong { flex: 1; font-size: 1rem; }
+.encercler-tete button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 1.3rem; }
+.encercler-zone { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+.encercler-scene { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.encercler-scene img { display: block; max-width: none; pointer-events: none; }
+.encercler-scene svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.encercler-scene path { fill: rgba(55,138,221,.18); stroke: #378add; stroke-linecap: round; stroke-linejoin: round; }
+.encercler-panneau { height: 190px; overflow-y: auto; background: var(--carte); color: var(--texte); border-radius: 16px 16px 0 0; padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); }
+.encercler-panneau p { margin: 0 0 10px; }
+.encercler-panneau .petit { font-size: .8rem; color: var(--doux); margin: 8px 0 0; }
+.encercler-choix { display: flex; flex-wrap: wrap; gap: 8px; }
+.encercler-choix .btn { flex: 1 1 40%; }

@@ -5,6 +5,9 @@ import { sauver, supprimer, uuid } from './db.js';
 import { argent, arrondi, aujourdhui, nomMois, calculerMois, versDate, historiqueMontantDe, montantModifie, normaliser } from './calc.js';
 import { synchroniserBientot } from './sync.js';
 import { pretsPourDepense, ajouterExtraDepuisDepense } from './prets.js';
+import { encercler, interpreter } from './encercler.js';
+import { analyserDates } from './analyse.js';
+import { identifiants, regleDeZone, retrouverMontant, retrouverDate } from './lecture.js';
 
 const SEP = '¦';
 
@@ -63,6 +66,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       : prerempli.categorie ? prerempli.categorie + SEP + (prerempli.sousCategorie || '') : '',
       { onchange: () => { categorieTouchee = true; majReste(); majPret(true); } });
     const suggestion = h('small', { class: 'aide suggestion' });
+    const photo = !edition && prerempli.lecture ? outilsPhoto(prerempli, { montant: total, commerce, date }) : null;
     const note = h('input', { type: 'text', value: principale?.note || prerempli.note || '', placeholder: 'Facultatif' });
 
     // Case bleue « Paiement extra sur un prêt » (nouvelle dépense sur une seule ligne, catégorie d'un prêt ou Remboursement dette).
@@ -174,7 +178,8 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
         factureId: principale?.factureId, date: date.value, commerce: commerce.value.trim(), type, lignes,
         source: principale?.source || source, note: note.value.trim(), remplaceFixeId,
         anciennesLignes: lignesExistantes || [], historiqueMontant: chaine.length >= 2 ? JSON.stringify(chaine) : '',
-        enTeteLue: !edition && prerempli.lu ? prerempli.enTete || '' : ''
+        enTeteLue: !edition && prerempli.lu ? (photo ? photo.enTete() : prerempli.enTete || '') : '',
+        apprentissage: photo ? photo.apprentissage() : null
       });
       if (pretExtra) await ajouterExtraDepuisDepense(pretExtra, date.value, t, lignes[0].id);
       fermer();
@@ -207,11 +212,14 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       prerempli.lu ? h('p', { class: 'bandeau-lu' }, '📷 Valeurs lues sur la photo — vérifie-les et corrige au besoin.') : null,
       h('label', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Montant total', historiqueTxt ? ' ' : null, historiqueTxt), total,
         automatique ? h('small', { class: 'aide' }, 'Ce changement vaut seulement pour ce paiement : les suivants gardent le montant défini dans l\'onglet Récurrents.') : null),
+      photo ? photo.elements.montant : null,
       champ(type === 'revenu' ? 'Provenance' : 'Commerce', commerce), datalist,
+      photo ? photo.elements.commerce : null,
       champ('Catégorie', catPrincipale), suggestion, zonePret,
       type === 'depense' ? h('div', {}, zoneSeparee, reste,
         h('button', { type: 'button', class: 'btn lien', onclick: () => ajouterLigne() }, '➕ Séparer dans une autre catégorie')) : null,
       champ('Date', date),
+      photo ? photo.elements.date : null,
       champ('Note', note),
       h('div', { class: 'rangee-boutons' },
         edition ? h('button', { type: 'button', class: 'btn danger', onclick: effacer }, 'Supprimer') : null,
@@ -221,7 +229,98 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
     corps.append(form);
     majPret(true);
     if (!edition && !prerempli.montant) setTimeout(() => total.focus(), 250);
-  }, { surFermer: () => { if (prerempli.image) URL.revokeObjectURL(prerempli.image); } }); // l'image est jetée
+  }, { surFermer: () => {
+    if (prerempli.image) URL.revokeObjectURL(prerempli.image); // l'image est jetée
+    if (prerempli.lecture) prerempli.lecture.lecteur.fermer();
+  } });
+}
+
+/**
+ * Photo de facture (v2.09) : sous Montant, Commerce et Date, ce que l'app en pense et le bouton « 🎯 Montre-moi sur la photo ».
+ * Retourne aussi ce qu'il faut retenir pour ce magasin à l'enregistrement.
+ */
+function outilsPhoto({ lecture, image, enTete }, champs) {
+  const valeur = { montant: () => lireMontant(champs.montant.value), commerce: () => champs.commerce.value.trim(), date: () => champs.date.value };
+  const texteDe = { montant: argent, commerce: v => v, date: v => new Intl.DateTimeFormat('fr-CA', { day: 'numeric', month: 'long', year: 'numeric' }).format(versDate(v)) };
+  const proposes = { montant: lecture.montant, commerce: lecture.commerce || '', date: lecture.date };
+  const montre = {}; // champ → { valeur, regle, textes, boite }
+  const auj = new Date();
+  const elements = {};
+
+  function etat(nom) {
+    const v = valeur[nom](), m = montre[nom];
+    if (m && m.valeur === v) return ['bon', '🎯 Retenu pour les prochaines factures de ce magasin'];
+    const propose = v === proposes[nom] && v;
+    if (propose) {
+      if (nom === 'montant') return lecture.etat === 'sur' ? ['bon', '✓ Vérifié avec les autres montants de la facture']
+        : lecture.etat === 'appris' ? ['bon', '🎯 Trouvé à l\'endroit que tu m\'as appris'] : ['doute', '⚠️ À vérifier'];
+      if (nom === 'commerce') return lecture.parNumero ? ['bon', '✓ Reconnu par ses numéros (téléphone, taxes…)'] : lecture.connu ? ['bon', '✓ Magasin déjà connu'] : ['doute', '⚠️ Nouveau magasin : vérifie le nom'];
+      return ['', ''];
+    }
+    if (!v || (nom === 'date' && !proposes.date && v === aujourdhui())) return ['doute', nom === 'date' ? '⚠️ Date pas trouvée : aujourd\'hui par défaut' : '⚠️ Pas trouvé'];
+    // Corrigé à la main : l'app a-t-elle de quoi s'en souvenir ?
+    if (nom === 'montant' && retrouverMontant(lecture.lignes, v)) return ['bon', '✓ Retrouvé sur la photo : je m\'en souviendrai'];
+    if (nom === 'date' && retrouverDate(lecture.lignes, lecture.texte, auj, v)) return ['bon', '✓ Retrouvée sur la photo : je m\'en souviendrai'];
+    if (nom === 'commerce' && lecture.ids.length) return ['bon', '✓ Je le reconnaîtrai par ses numéros (téléphone, taxes…)'];
+    return ['aide', ''];
+  }
+  function maj(nom) {
+    const [classe, texte] = etat(nom);
+    elements[nom].className = 'outil-photo ' + classe;
+    elements[nom].replaceChildren(h('small', {}, texte),
+      h('button', { type: 'button', class: 'btn-montrer', onclick: () => montrer(nom) }, classe === 'aide' ? '🎯 Montre-moi où c\'est sur la photo' : '🎯 Montrer'));
+  }
+  async function montrer(nom) {
+    const v = valeur[nom]();
+    const r = await encercler({
+      image, champ: nom, actuelle: v && v !== proposes[nom] ? { valeur: v, texte: texteDe[nom](v) } : null,
+      lire: async b => {
+        // Un peu plus large que le trait ; première lecture (mots déjà lus dans la zone) en complément.
+        const mx = (b.x1 - b.x0) * 0.04, my = (b.y1 - b.y0) * 0.08;
+        const t = await lecture.lecteur.lireZone({ x0: b.x0 - mx, x1: b.x1 + mx, y0: b.y0 - my, y1: b.y1 + my });
+        const inverse = nom === 'commerce' || !t ? await lecture.lecteur.lireZone(b, { inverser: true }) : '';
+        return [t, inverse, motsDans(b)];
+      },
+      proposer: textes => interpreter(nom, textes, E.commerces, E.reglages, auj)
+    });
+    if (!r) return;
+    const regle = nom === 'commerce' ? null : regleDeZone(lecture.lignes, r.boite, lecture.forme);
+    if (nom === 'date') { // ordre jour / mois de ce magasin
+      const d = r.textes.flatMap(x => analyserDates(x, auj, 800)).find(x => x.s === r.valeur && x.ordre);
+      if (d) regle.o = d.ordre;
+    }
+    montre[nom] = { valeur: r.valeur, boite: r.boite, textes: r.textes, regle };
+    champs[nom].value = nom === 'montant' ? String(r.valeur.toFixed(2)).replace('.', ',') : r.valeur;
+    champs[nom].dispatchEvent(new Event('input', { bubbles: true }));
+    champs[nom].dispatchEvent(new Event('change', { bubbles: true }));
+    maj(nom);
+  }
+  const motsDans = b => lecture.lignes.map(l => l.mots.filter(m => {
+    const x = (m.x0 + m.x1) / 2, y = (m.y0 + m.y1) / 2;
+    return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1;
+  }).map(m => m.t).join(' ')).filter(Boolean).join('\n');
+
+  for (const nom of ['montant', 'commerce', 'date']) {
+    elements[nom] = h('div', { class: 'outil-photo' });
+    champs[nom].addEventListener('input', () => maj(nom));
+    maj(nom);
+  }
+  const bon = nom => montre[nom] && montre[nom].valeur === valeur[nom]() ? montre[nom] : null;
+  return {
+    elements,
+    /** Nom tel que lu : celui de la zone encerclée s'il y en a une (pas un numéro de téléphone). */
+    enTete() {
+      const m = bon('commerce');
+      const t = m ? motsDans(m.boite).split('\n')[0] || '' : '';
+      return t.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 4 && !identifiants(t).length ? t : enTete || '';
+    },
+    apprentissage() {
+      const m = bon('commerce');
+      return { lecture: { lignes: lecture.lignes, texte: lecture.texte, proposes, ids: [...new Set([...lecture.ids, ...(m ? m.textes.flatMap(identifiants) : [])])] },
+        valeurs: { montant: valeur.montant(), date: valeur.date() },
+        montre: { montant: bon('montant')?.regle, date: bon('date')?.regle }, auj };
+    }
+  };
 }
 
 /** Affiche la facture en plein écran : toucher pour zoomer, glisser pour se déplacer. */

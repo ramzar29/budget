@@ -3,6 +3,7 @@ import { tous, sauver, ecrireBrut, getMeta, uuid } from './db.js';
 import { categoriesDeDepart, categoriesAjoutees, commercesDeDepart, EPOQUE, ICONES } from './defaults.js';
 import { moisCourant, occurrencesAMaterialiser, normaliser, trouverCommerce, montantA, datesRevenu, datesFixe, idFixe, montantFixe, premierPaiement, aujourdhui, decalerMois, configurerFeries } from './calc.js';
 import { synchroniserBientot } from './sync.js';
+import { apprendre, lireRegle, idRegle } from './lecture.js';
 
 export const E = {
   transactions: [], categories: [], commerces: [], fixes: [], revenus: [], reglages: {}, prets: [],
@@ -113,12 +114,24 @@ async function apprendreLecture(nom, enTete) {
   await sauver('Commerces', { ...c, motsCles: cles.concat(cle).join('|') });
 }
 
+/** Photos (v2.09) : numéros du magasin et endroit du total / de la date, dans le réglage partagé « lecture-<id du commerce> ». */
+async function apprendreRegle(nom, { lecture, valeurs, montre, auj }) {
+  const commerces = await tous('Commerces');
+  const c = commerces.find(x => normaliser(x.nom) === normaliser(nom)) || trouverCommerce(commerces, nom);
+  if (!c) return;
+  const avant = lireRegle(E.reglages, c.id);
+  const valeur = JSON.stringify(apprendre(avant, lecture, valeurs, montre, auj));
+  if (valeur === JSON.stringify({ ids: [], ...avant }) || valeur === '{"ids":[]}') return;
+  E.reglages[idRegle(c.id)] = valeur;
+  await reglage(idRegle(c.id), valeur);
+}
+
 // ---------- transactions
 /**
  * Enregistre une facture (une ou plusieurs lignes séparées) ou un revenu.
  * lignes = [{ categorie, sousCategorie, montant }]
  */
-export async function enregistrerFacture({ factureId, date, commerce, type, lignes, source, note, remplaceFixeId, anciennesLignes = [], historiqueMontant = '', enTeteLue = '' }) {
+export async function enregistrerFacture({ factureId, date, commerce, type, lignes, source, note, remplaceFixeId, anciennesLignes = [], historiqueMontant = '', enTeteLue = '', apprentissage = null }) {
   const fid = factureId || uuid();
   const mois = date.slice(0, 7);
   const saisiPar = E.moi;
@@ -142,6 +155,7 @@ export async function enregistrerFacture({ factureId, date, commerce, type, lign
   if (retirees.length) await sauver('Transactions', retirees);
   if (type === 'depense' && !remplaceFixeId && commerce) await apprendreCommerce(commerce, lignes[0].categorie, lignes[0].sousCategorie);
   if (type === 'depense' && commerce && enTeteLue) await apprendreLecture(commerce, enTeteLue);
+  if (type === 'depense' && commerce && apprentissage) await apprendreRegle(commerce, apprentissage);
   synchroniserBientot();
   return fid;
 }

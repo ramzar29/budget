@@ -31,7 +31,7 @@ const versLettres = l => l.replace(/0/g, 'o').replace(/[1|!]/g, 'l').replace(/5/
 // Montants : 12,34 / 12.34 / 1 234,56 / 1,234.56 / -12,34
 const RE_MONTANT = /(?<![\d.,])(-?)(\d{1,3}(?:[ ,.]\d{3})*|\d+)[.,](\d{2})(?![\d%])/g;
 
-function montantsDe(ligne) {
+export function montantsDe(ligne) {
   const res = [];
   const l = corrigerChiffres(ligne);
   if (/\d{3}[-. ]\d{3}[-. ]\d{4}/.test(l)) return res; // numéro de téléphone
@@ -50,8 +50,18 @@ const RE_SOUS_TOTAL = /(sous[- ]?tot|subtot|\bs[- ]?total|s\/tot)/;
 const RE_TAXE = /\b(tps|tvq|gst|qst|hst|pst|tvh|taxes?|tax)\b/;
 const RE_EXCLUS = /(rabais|economi|epargne|escompte|monnaie|\bchange\b|remis|points|\brecu\b|\barticles?\b|\bitems?\b|\bqte\b|quantite|\/kg|\/lb|@)/;
 
+const enLettres = l => versLettres(sansAccents(l.toLowerCase()));
+export const EST_SOUS_TOTAL = l => RE_SOUS_TOTAL.test(enLettres(l));
+export const EST_TAXE = l => RE_TAXE.test(enLettres(l)) && !RE_TOTAL_FORT.test(enLettres(l));
+/** Lignes où le total devrait être écrit (pour les relire en plus gros), la plus probable d'abord. */
+export const lignesTotal = lignes => lignes.map((l, i) => ({ l: enLettres(l), i }))
+  .filter(({ l }) => RE_TOTAL.test(l) && !RE_SOUS_TOTAL.test(l) && !RE_EXCLUS.test(l)).map(x => x.i).reverse();
+
 /** Retourne le total le plus probable (ou null). */
-export function trouverTotal(texte) {
+export const trouverTotal = texte => analyserTotal(texte).v;
+
+/** Total le plus probable, et s'il est confirmé par autre chose sur la facture (sous-total + taxes, ou paiement). */
+export function analyserTotal(texte) {
   const brutes = texte.split(/\n/);
   const lignes = brutes.map(l => versLettres(sansAccents(l.toLowerCase())));
   const n = lignes.length;
@@ -72,6 +82,9 @@ export function trouverTotal(texte) {
   const payes = [];
   lignes.forEach((l, i) => { if (RE_PAIEMENT.test(l) && !RE_EXCLUS.test(l)) { const v = valeur(i); if (v > 0) payes.push(v); } });
 
+  const egal = (a, b) => Math.abs(a - b) <= 0.02;
+  const totaux = []; // montants des lignes « total », pour les comparer aux paiements
+  const res = v => ({ v, sur: v > 0 && ((attendu !== null && taxes > 0 && egal(v, attendu)) || (totaux.some(x => egal(x, v)) && payes.some(x => egal(x, v)))) });
   const candidats = [];
   lignes.forEach((l, i) => {
     if (RE_SOUS_TOTAL.test(l) || RE_EXCLUS.test(l)) return;
@@ -80,6 +93,7 @@ export function trouverTotal(texte) {
     if (RE_TAXE.test(l) && !fort) return;
     const v = valeur(i);
     if (!(v > 0)) return;
+    if (total && !paie) totaux.push(v);
     let score = fort ? 4 : total ? 2 : 1;
     if (attendu !== null && Math.abs(v - attendu) <= 0.02) score += 5;
     if (!paie && payes.some(p => Math.abs(p - v) <= 0.01)) score += 2;
@@ -96,57 +110,62 @@ export function trouverTotal(texte) {
     const iPourboire = lignes.findIndex(l => /\b(pourboire|tip|gratuite|gratuity)\b/.test(l));
     if (iPourboire >= 0) {
       const avec = Math.round((v + (valeur(iPourboire) || 0)) * 100) / 100;
-      if (avec > v && montants.some(ms => ms.some(x => Math.abs(x - avec) <= 0.01))) v = avec;
+      if (avec > v && montants.some(ms => ms.some(x => Math.abs(x - avec) <= 0.01))) return { v: avec, sur: payes.some(x => egal(x, avec)) };
     }
-    return v;
+    return res(v);
   }
-  if (payes.length) return Math.max(...payes);
-  if (attendu > 0) return attendu;
+  if (payes.length) return res(Math.max(...payes));
+  if (attendu > 0) return { v: attendu, sur: false };
   // À défaut : le plus grand montant de la facture
   const tous = montants.flat().filter(v => v > 0);
-  return tous.length ? Math.max(...tous) : null;
+  return { v: tous.length ? Math.max(...tous) : null, sur: false };
 }
 
-function dateValide(a, m, j, auj) {
+function dateValide(a, m, j, auj, joursMax = 120) {
   if (a < 100) a += 2000;
   if (m < 1 || m > 12 || j < 1 || j > 31) return null;
   const d = new Date(a, m - 1, j);
   if (d.getMonth() !== m - 1) return null;
   const ecart = (auj - d) / 86400000;
-  if (ecart < -2 || ecart > 120) return null; // facture : dans les 4 derniers mois
+  if (ecart < -2 || ecart > joursMax) return null; // facture : dans les 4 derniers mois
   return { s: `${a}-${pad(m)}-${pad(j)}`, ecart };
 }
 
-export function trouverDate(texte, auj = new Date()) {
+export const trouverDate = (texte, auj = new Date()) => choisirDate(analyserDates(texte, auj));
+/** La date la plus proche d'aujourd'hui. */
+export function choisirDate(candidats) {
+  if (!candidats.length) return null;
+  return [...candidats].sort((a, b) => Math.abs(a.ecart) - Math.abs(b.ecart))[0].s;
+}
+/** Toutes les dates possibles : [{ s: 'AAAA-MM-JJ', ecart, ligne, ordre }] ; ordre = 'jma' | 'mja' | 'amj' pour les dates ambiguës. */
+export function analyserDates(texte, auj = new Date(), joursMax = 120) {
   const t = sansAccents(texte.split(/\n/).map(corrigerChiffres).join('\n').toLowerCase())
-    .replace(/(\d)\s*([-/])\s*(?=\d)/g, '$1$2');           // « 2026 - 11 - 27 » → « 2026-11-27 »
+    .replace(/(\d)[ \t]*([-/])[ \t]*(?=\d)/g, '$1$2');           // « 2026 - 11 - 27 » → « 2026-11-27 »
   const candidats = [];
-  const ajouter = d => { if (d) candidats.push(d); };
+  const ajouter = (d, m, ordre = '') => { if (d) candidats.push({ ...d, ordre, ligne: t.slice(0, m.index).split('\n').length - 1 }); };
   // AAAA-MM-JJ ou AAAA/MM/JJ
-  for (const m of t.matchAll(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/g)) ajouter(dateValide(+m[1], +m[2], +m[3], auj));
+  for (const m of t.matchAll(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/g)) ajouter(dateValide(+m[1], +m[2], +m[3], auj, joursMax), m);
   // AAAAMMJJ (terminaux de paiement)
-  for (const m of t.matchAll(/\b(20\d{2})(\d{2})(\d{2})\b/g)) ajouter(dateValide(+m[1], +m[2], +m[3], auj));
+  for (const m of t.matchAll(/\b(20\d{2})(\d{2})(\d{2})\b/g)) ajouter(dateValide(+m[1], +m[2], +m[3], auj, joursMax), m);
   // JJ/MM/AAAA, MM/JJ/AAAA, JJ/MM/AA, AA/MM/JJ, MM/JJ/AA
   for (const m of t.matchAll(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/g)) {
     const [x, y, z] = [+m[1], +m[2], +m[3]];
-    ajouter(dateValide(z, y, x, auj));      // JJ/MM/AA(AA) — le plus courant au Québec
-    ajouter(dateValide(z, x, y, auj));      // MM/JJ/AA(AA) — terminaux américains
-    if (m[3].length === 2) ajouter(dateValide(x, y, z, auj)); // AA/MM/JJ
+    ajouter(dateValide(z, y, x, auj, joursMax), m, 'jma');      // JJ/MM/AA(AA) — le plus courant au Québec
+    ajouter(dateValide(z, x, y, auj, joursMax), m, 'mja');      // MM/JJ/AA(AA) — terminaux américains
+    if (m[3].length === 2) ajouter(dateValide(x, y, z, auj, joursMax), m, 'amj'); // AA/MM/JJ
   }
   // 12 dec 2026 / dec 12, 2026 / 12 decembre 2026
   for (const m of t.matchAll(/\b(\d{1,2})\s*(janv?|fevr?|feb|mars?|avr|apr|mai|may|juin|jun|juil|jul|aout?|aug|sept?|oct|nov|dec)[a-z]*\.?\s*(20\d{2}|\d{2})\b/g)) {
-    ajouter(dateValide(+m[3], MOIS[m[2].slice(0, 4)] || MOIS[m[2].slice(0, 3)], +m[1], auj));
+    ajouter(dateValide(+m[3], MOIS[m[2].slice(0, 4)] || MOIS[m[2].slice(0, 3)], +m[1], auj, joursMax), m);
   }
   for (const m of t.matchAll(/\b(jan|feb|fev|mar|apr|avr|may|mai|jun|juin|jul|juil|aug|aou|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2}),?\s*(20\d{2})\b/g)) {
-    ajouter(dateValide(+m[3], MOIS[m[1].slice(0, 4)] || MOIS[m[1].slice(0, 3)], +m[2], auj));
+    ajouter(dateValide(+m[3], MOIS[m[1].slice(0, 4)] || MOIS[m[1].slice(0, 3)], +m[2], auj, joursMax), m);
   }
-  if (!candidats.length) return null;
-  candidats.sort((a, b) => Math.abs(a.ecart) - Math.abs(b.ecart));
-  return candidats[0].s;
+  return candidats;
 }
 
 /** Distance d'édition (nombre de lettres à changer, ajouter ou retirer). */
-function distance(a, b) {
+export function distance(a, b) {
   const d = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
     let prec = d[0]; d[0] = i;
@@ -159,10 +178,10 @@ function distance(a, b) {
   return d[b.length];
 }
 
-const simplifier = s => normaliser(versLettres(String(s || ''))).replace(/[^a-z0-9&]+/g, ' ').trim();
+export const simplifier = s => normaliser(versLettres(String(s || ''))).replace(/[^a-z0-9&]+/g, ' ').trim();
 
 /** Commerce connu malgré des lettres mal lues, cherché dans les 10 premières lignes. */
-function commerceApproche(texte, commerces) {
+export function commerceApproche(texte, commerces) {
   const lignes = texte.split(/\n/).map(simplifier).filter(Boolean).slice(0, 10);
   let meilleur = null, meilleurScore = Infinity;
   for (const c of commerces) {
@@ -184,10 +203,12 @@ function commerceApproche(texte, commerces) {
   return meilleur;
 }
 
-/** Première ligne « lisible » en haut de la facture (nom probable du commerce). */
-export function ligneEnTete(texte) {
+const RE_ADRESSE = /\d.*\b(boul|blvd|boulevard|rue|avenue|ave?|chemin|ch|street|st|road|rd|route|rang|montee|place|suite|local)\b|\b(tel|telephone|phone)\b.*\d|\b(tps|tvq|gst|qst)\b/;
+/** Première ligne « lisible » en haut de la facture (nom probable du commerce). sansAdresse : sauter adresse, téléphone et taxes. */
+export function ligneEnTete(texte, sansAdresse = false) {
   const lignes = texte.split(/\n/).map(l => l.trim()).filter(Boolean).slice(0, 6);
   for (const l of lignes) {
+    if (sansAdresse && RE_ADRESSE.test(sansAccents(l.toLowerCase()))) return ''; // le nom est toujours au-dessus de l'adresse
     const lettres = (l.match(/[A-Za-zÀ-ÿ]/g) || []).length;
     if (lettres >= 3 && lettres / l.length > 0.6 && !/^(bienvenue|welcome|merci|thank|facture|invoice|recu|reçu|receipt|copie)/i.test(l)) {
       return l.replace(/[^\wÀ-ÿ&'\- ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -196,10 +217,11 @@ export function ligneEnTete(texte) {
   return '';
 }
 
+/** Commerce déjà dans la liste, reconnu par son nom (exact ou presque), ou null. */
+export const commerceConnu = (texte, commerces) => trouverCommerce(commerces, texte) || commerceApproche(texte, commerces);
 export function trouverNomCommerce(texte, commerces) {
-  const connu = trouverCommerce(commerces, texte) || commerceApproche(texte, commerces);
-  if (connu) return connu.nom;
-  return ligneEnTete(texte);
+  const connu = commerceConnu(texte, commerces);
+  return connu ? connu.nom : ligneEnTete(texte);
 }
 
 export function analyserFacture(texte, commerces, auj = new Date()) {
