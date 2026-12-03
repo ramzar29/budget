@@ -404,3 +404,13 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .encercler-panneau .petit { font-size: .8rem; color: var(--doux); margin: 8px 0 0; }
 .encercler-choix { display: flex; flex-wrap: wrap; gap: 8px; }
 .encercler-choix .btn { flex: 1 1 40%; }
+
+/* --- App Facture (v2.10) */
+.facture-accueil { gap: 20px; }
+.facture-accueil .aide { max-width: 300px; margin: 0; }
+.btn-photo { width: min(78vw, 300px); aspect-ratio: 1; border: 0; border-radius: 36px; background: #1f6f5c; color: #fff; font-size: 1.25rem; font-weight: 700;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.btn-photo .logo { font-size: 5rem; line-height: 1.1; }
+.btn-photo:active { opacity: .85; }
+.facture-ok { display: flex; flex-direction: column; gap: 4px; background: var(--positif-fond); border-radius: 14px; padding: 14px 20px; width: min(78vw, 300px); }
+.facture-ok strong { color: var(--positif); font-size: 1.1rem; }

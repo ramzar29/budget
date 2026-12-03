@@ -59,7 +59,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       placeholder: type === 'revenu' ? 'Ex. : Grand-maman, employeur…' : 'Ex. : IGA, Petro-Canada…'
     });
     const datalist = h('datalist', { id: listeId },
-      [...new Set(E.commerces.map(c => c.nom).concat(E.transactions.filter(t => !t.supprime && t.commerce).map(t => t.commerce)))]
+      [...new Set(E.commerces.map(c => c.nom).concat(E.transactions.filter(t => !t.supprime && t.commerce && (!E.rapide || t.type === 'depense')).map(t => t.commerce)))]
         .sort((a, b) => a.localeCompare(b, 'fr')).map(n => h('option', { value: n })));
     const total = champMontant(edition ? arrondi(lignesTriees.reduce((s, l) => s + Number(l.montant), 0)) : prerempli.montant);
     const catPrincipale = selectCategorie(type, principale ? principale.categorie + SEP + (principale.sousCategorie || '')
@@ -162,7 +162,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       let remplaceFixeId = null;
       if (!pretExtra && !edition && type === 'depense' && lignes.length === 1) {
         const fx = fixeCorrespondant(date.value, commerce.value, lignes[0].categorie, lignes[0].sousCategorie);
-        if (fx && await confirmer(`Remplacer la dépense fixe « ${fx.fixe.nom} » (${argent(fx.montant)}) de ${nomMois(date.value.slice(0, 7))} par ${argent(t)} ?`,
+        if (fx && await confirmer(`Remplacer la dépense fixe « ${fx.fixe.nom} »${E.rapide ? '' : ` (${argent(fx.montant)})`} de ${nomMois(date.value.slice(0, 7))} par ${argent(t)} ?`,
           { oui: 'Remplacer', non: 'Non, ajouter en plus' })) {
           remplaceFixeId = fx.id;
         }
@@ -183,6 +183,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       });
       if (pretExtra) await ajouterExtraDepuisDepense(pretExtra, date.value, t, lignes[0].id);
       fermer();
+      if (E.rapide) return E.rapide.apres({ montant: t, commerce: commerce.value.trim() }); // app Facture
       toast(edition ? 'Modification enregistrée ✓' : `${type === 'revenu' ? 'Revenu' : 'Dépense'} de ${argent(t)} enregistré${type === 'revenu' ? '' : 'e'} ✓`);
     }
 

@@ -252,6 +252,9 @@ export function ouvrirPhoto() {
   });
 }
 
+/** Ouvre l'appareil photo tout de suite (app Facture) ; à appeler pendant un toucher. */
+export const prendrePhoto = () => choisirFichier(true);
+
 function choisirFichier(camera) {
   // Le clic sur le champ fichier doit se faire pendant le geste de l'utilisateur.
   const entree = h('input', { type: 'file', accept: 'image/*', capture: camera ? 'environment' : null, style: { display: 'none' } });

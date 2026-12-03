@@ -102,9 +102,26 @@ export async function setMeta(cle, valeur) {
 // --- avis de changement (pour rafraîchir l'écran)
 export function surChangement(fn) { ecouteurs.add(fn); return () => ecouteurs.delete(fn); }
 let attente;
-function notifier(table) {
+function avertir(table) {
   clearTimeout(attente);
   attente = setTimeout(() => ecouteurs.forEach(fn => fn(table)), 30);
+}
+function notifier(table) {
+  avertir(table);
+  try { vu = String(Date.now()) + Math.random(); localStorage.setItem(CLE_ECRITURE, vu); } catch {}
+}
+
+// Budget et Facture (v2.10) partagent la même base : quand l'une écrit, l'autre relit (tout de suite, ou à son retour à l'écran).
+const CLE_ECRITURE = 'budget-ecriture';
+const derniereEcriture = () => { try { return localStorage.getItem(CLE_ECRITURE); } catch { return null; } };
+let vu = derniereEcriture();
+function verifierAutreApp() {
+  const d = derniereEcriture();
+  if (d !== vu) { vu = d; avertir(); }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => { if (e.key === CLE_ECRITURE) verifierAutreApp(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verifierAutreApp(); });
 }
 
 export function uuid() {
