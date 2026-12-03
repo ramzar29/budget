@@ -375,3 +375,6 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .date-sep.jour-actuel { color: var(--accent); font-size: .88rem; }
 .jour-vide { color: var(--doux); font-size: .85rem; padding: 6px 2px 10px; }
 .case-rappel { margin: 4px 0 12px; display: flex; flex-direction: column; gap: 4px; }
+
+/* v2.08 : paiements extra d'avant une remise à zéro */
+.avant-remise { opacity: .5; }

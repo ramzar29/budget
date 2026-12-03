@@ -208,17 +208,21 @@ export function analyser(recs, pretId, aujourdhui, { detail = true, paiements = 
   const reperes = [auj, renouv].filter(x => x !== null);
   const complet = simuler(p, p.extras, { lignes: detail, reperes });
   const opt = { deltas: complet.deltas, reperes };
-  const base = simuler(p, [], opt);
-  const extras = [];
+  // Marge (v2.08) : un retrait coché « Recommencer à zéro » (reference = 'zero') remet le compteur d'économies à 0 à sa date.
+  // Les paiements extra faits jusque-là restent dans le solde, mais font partie du point de comparaison.
+  const remise = (p.retraits || []).filter(r => r.reference === 'zero' && r.jour <= auj).pop() || null;
+  const nbAvant = remise ? p.extras.filter(e => e.jour <= remise.jour).length : 0;
+  const base = simuler(p, p.extras.slice(0, nbAvant), opt);
+  const extras = p.extras.slice(0, nbAvant).map(e => ({ ...e, avantRemise: true, economie: 0, paiementsEnMoins: 0, joursGagnes: 0 }));
   if (detail) {
     let avant = base;
-    p.extras.forEach((e, i) => {
-      const apres = simuler(p, p.extras.slice(0, i + 1), opt);
+    p.extras.slice(nbAvant).forEach((e, i) => {
+      const apres = simuler(p, p.extras.slice(0, nbAvant + i + 1), opt);
       extras.push({ ...e, economie: r2(avant.interets - apres.interets), paiementsEnMoins: avant.paiements - apres.paiements, joursGagnes: joursEntre(avant, apres) });
       avant = apres;
     });
   }
-  return { p, complet, base, extras, auj, renouv,
+  return { p, complet, base, extras, auj, renouv, remise: remise ? remise.date : null, extrasComptes: p.extras.slice(nbAvant),
     economie: r2(base.interets - complet.interets), paiementsEnMoins: base.paiements - complet.paiements, joursGagnes: joursEntre(base, complet) };
 }
 

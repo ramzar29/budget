@@ -108,8 +108,12 @@ function ecartFinPrevue(a) {
   if (mois === 0) return { texte: 'à la fin prévue', classe: '' };
   return { texte: `${Math.abs(mois)} mois ${mois > 0 ? 'après' : 'avant'} la fin prévue (${dateCourte(prevue)})`, classe: mois > 0 ? 'negatif' : 'positif' };
 }
-/** Somme des paiements supplémentaires d'un prêt. */
-const verseExtra = a => Math.round(a.p.extras.reduce((s, e) => s + e.montant, 0) * 100) / 100;
+/** Somme des paiements supplémentaires d'un prêt (marge : depuis la dernière remise à zéro). */
+const verseExtra = a => Math.round(a.extrasComptes.reduce((s, e) => s + e.montant, 0) * 100) / 100;
+const depuisRemise = a => a.remise ? `depuis le ${dateCourte(a.remise)}` : '';
+const detailExtra = (a, e) => e.avantRemise ? 'Avant la remise à zéro' : `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`;
+const detailRetrait = (r, defaut) => [r.note || defaut, r.reference === 'zero' ? '🔄 économies remises à zéro' : ''].filter(Boolean).join(' · ');
+const griser = (el, e) => { if (e.avantRemise) el.classList.add('avant-remise'); return el; };
 const finTexte = a => a.complet.finJamais ? (a.p.pret.marge ? 'jamais au rythme actuel des paiements' : 'jamais (le paiement ne couvre pas les intérêts)') : dateLongue(depuisJour(a.complet.fin));
 
 // ------------------------------------------------------------------ liste des prêts (lecture seule)
@@ -142,7 +146,8 @@ export function ecranEcon(aller) {
       h('div', { class: 'pret-tete' }, h('strong', {}, (estMarge(pret) ? '💳 ' : '') + (pret.nom || 'Prêt')), h('span', { class: 'chevron' }, '›')),
       a ? h('div', { class: 'deux-col' },
         h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(verseExtra(a)))),
-        h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie))),
+        h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie)),
+          a.remise ? h('small', { class: 'detail' }, depuisRemise(a)) : null),
         h('div', { class: 'pleine' }, h('small', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`), h('br'),
           a.p.pret.marge ? h('small', {}, `Intérêts accumulés ce mois-ci : ${argent(a.complet.reperes[a.auj].accumule || 0)}`) : null, a.p.pret.marge ? h('br') : null,
           h('small', {}, a.p.pret.marge ? 'Remboursée : ' : 'Dernier paiement : ', finTexte(a)),
@@ -242,15 +247,15 @@ function ecranMarge(pret, a, racine, boutonModifier) {
       h('div', {}, h('small', {}, 'Solde aujourd\'hui (calculé)'), h('strong', {}, argent(rep.solde))),
       h('div', {}, h('small', {}, 'Taux actuel'), h('strong', {}, tauxActuel ? pourcent(tauxActuel.taux) : '—'), h('small', { class: 'detail' }, 'chaque jour, sans intérêts sur les intérêts')),
       h('div', {}, h('small', {}, 'Intérêts accumulés ce mois-ci'), h('strong', {}, argent(rep.accumule || 0)), h('small', { class: 'detail' }, 'prélevés le 1er du mois')),
-      h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie)), h('small', { class: 'detail' }, gain(a))),
+      h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie)), h('small', { class: 'detail' }, [depuisRemise(a), gain(a)].filter(Boolean).join(' · '))),
       h('div', { class: 'pleine' }, h('small', {}, 'Paiements : ' + (fixesDeMarge(pret).map(f => `${argent(montantFixe(f, aujourdhui()))} ${libelleFrequence(f.frequence).toLowerCase()}`).join(' + ') || 'aucun')))),
     h('div', { class: 'ligne-parjour' }, `🏁 Remboursée : ${finTexte(a)}`)));
   racine.append(boutonModifier);
   ajouterSimulateur(racine, pret, a);
-  const lignesExtras = [...a.extras].reverse().map(e => ligne(`${dateCourte(e.date)} · ${argent(e.montant)}`, `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`));
+  const lignesExtras = [...a.extras].reverse().map(e => griser(ligne(`${dateCourte(e.date)} · ${argent(e.montant)}`, detailExtra(a, e)), e));
   racine.append(section('💸 Paiements supplémentaires', ...(lignesExtras.length ? lignesExtras : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])));
   const retraits = enfants(pret.id, 'retrait').sort((x, y) => y.date.localeCompare(x.date));
-  if (retraits.length) racine.append(section('➕ Retraits sur la marge', ...retraits.map(r => ligne(`${dateCourte(r.date)} · ${argent(r.montant)}`, r.note || 'Retrait'))));
+  if (retraits.length) racine.append(section('➕ Retraits sur la marge', ...retraits.map(r => ligne(`${dateCourte(r.date)} · ${argent(r.montant)}`, detailRetrait(r, 'Retrait')))));
   const mensuels = a.complet.mensuels.filter(m => depuisJour(m.jour) <= aujourdhui()).slice(-6).reverse();
   if (mensuels.length) racine.append(section('💵 Intérêts prélevés', ...mensuels.map(m => ligne(`${dateCourte(depuisJour(m.jour))} · ${argent(m.interet)}`, 'Prélevés dans le compte'))));
   racine.append(section('📅 Tableau par année', tableauAnnees(a, 'mensuel')));
@@ -311,7 +316,8 @@ function blocPrevision(pret, a, autofocus = false) {
         gain(a, r) ? h('li', {}, gain(a, r)) : null,
         h('li', {}, `${a.p.pret.marge ? 'Remboursée' : 'Dernier paiement'} : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
         r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
-        h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
+        a.remise && date.value <= a.remise ? h('li', {}, `Ne comptera pas dans le cumulatif : la date doit être après la remise à zéro du ${dateCourte(a.remise)}`)
+          : h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
   };
   montant.addEventListener('input', maj);
   date.addEventListener('input', maj);
@@ -363,9 +369,10 @@ function voirExtra(pret, e, apres) {
     const tx = e.transactionId && E.transactions.find(t => t.id === e.transactionId && !t.supprime);
     corps.append(
       h('p', {}, h('strong', {}, `${argent(e.montant)} le ${dateLongue(e.date)}`)),
-      h('p', {}, `Intérêts économisés : `, h('strong', { class: 'positif' }, argent(e.economie)),
+      e.avantRemise ? h('p', {}, 'Ce paiement a été fait avant la remise à zéro : il ne compte plus dans les intérêts économisés. Ton solde en tient toujours compte.')
+        : h('p', {}, `Intérêts économisés : `, h('strong', { class: 'positif' }, argent(e.economie)),
         estMarge(pret) ? (e.joursGagnes ? ' · ' + pluriel(e.joursGagnes, 'jour') + ' plus tôt' : '') : e.paiementsEnMoins ? ` · ${pluriel(e.paiementsEnMoins, 'paiement')} de moins` : ''),
-      h('p', { class: 'aide' }, 'L\'économie de chaque paiement est calculée en plus des paiements faits avant lui, jusqu\'à la fin du prêt '
+      e.avantRemise ? '' : h('p', { class: 'aide' }, 'L\'économie de chaque paiement est calculée en plus des paiements faits avant lui, jusqu\'à la fin du prêt '
         + '(avec le taux actuel pour la suite).'),
       h('p', { class: 'aide' }, tx ? 'Une dépense correspondante est dans ton budget.' : 'Aucune dépense liée dans le budget.'),
       h('div', { class: 'rangee-boutons' },
@@ -678,12 +685,12 @@ export function sectionsMarge(pretId) {
     const a = analyse(pretId);
     boite.append(
       a ? h('div', { class: 'ligne-total' }, h('span', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`),
-        h('strong', { class: 'positif' }, `−${argent(a.economie)} d'intérêts`)) : null,
+        h('strong', { class: 'positif' }, `${a.economie ? '−' : ''}${argent(a.economie)} d'intérêts${a.remise ? ' ' + depuisRemise(a) : ''}`)) : null,
       a ? h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire') : null,
-      a ? section('💸 Paiements supplémentaires', ...(a.extras.length ? [...a.extras].reverse().map(e => rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
-        `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`, () => voirExtra(pret, e, dessiner))) : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])) : null,
+      a ? section('💸 Paiements supplémentaires', ...(a.extras.length ? [...a.extras].reverse().map(e => griser(rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
+        detailExtra(a, e), () => voirExtra(pret, e, dessiner)), e)) : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])) : null,
       section('➕ Retraits sur la marge', ...enfants(pretId, 'retrait').sort((x, y) => y.date.localeCompare(x.date))
-        .map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, r.note || 'Le solde augmente', () => modifierRetrait(pret, r, dessiner))),
+        .map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, detailRetrait(r, 'Le solde augmente'), () => modifierRetrait(pret, r, dessiner))),
         h('button', { type: 'button', class: 'btn lien', onclick: () => modifierRetrait(pret, null, dessiner) }, '➕ Retrait sur la marge'),
         h('p', { class: 'aide' }, 'Quand tu reprends de l\'argent sur la marge. Le retrait n\'apparaît pas dans Mouvements.')),
       section('📈 Taux', ...enfants(pretId, 'taux').sort((x, y) => y.date.localeCompare(x.date)).map(t => rangee(`${pourcent(t.taux)} · chaque jour`, `à partir du ${dateLongue(t.date)}`, () => modifierTaux(pret, t, dessiner))),
@@ -792,16 +799,19 @@ function modifierRetrait(pret, r, apres) {
     const date = h('input', { type: 'date', value: r ? r.date : aujourdhui(), min: pret.date });
     const montant = champMontant(r ? r.montant : '');
     const note = h('input', { type: 'text', value: r ? r.note || '' : '', placeholder: 'Facultatif' });
+    const zero = h('input', { type: 'checkbox', checked: r ? r.reference === 'zero' : true });
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
       const m = lireMontant(montant.value);
       if (!(m > 0)) return toast('Montant invalide', 'erreur');
       if (!valide(date.value) || date.value <= pret.date) return toast('La date doit être après le point de départ', 'erreur');
-      await enregistrer({ ...(r || { id: uuid(), pretId: pret.id, genre: 'retrait' }), date: date.value, montant: m, note: note.value.trim() });
+      await enregistrer({ ...(r || { id: uuid(), pretId: pret.id, genre: 'retrait' }), date: date.value, montant: m, note: note.value.trim(), reference: zero.checked ? 'zero' : '' });
       fermer(); toast('Retrait enregistré ✓');
       if (apres) apres();
     } },
       champ('Date', date), champ('Montant', montant), champ('Note', note),
+      h('div', { class: 'case-pret' }, h('label', { class: 'case' }, zero, ' 🔄 Recommencer les intérêts économisés à zéro'),
+        h('small', {}, 'Les paiements extra faits jusqu\'à cette date ne compteront plus dans les économies. Cette case ne touche pas au solde.')),
       h('div', { class: 'rangee-boutons' },
         r ? h('button', { type: 'button', class: 'btn danger', onclick: async () => { await retirer([r.id]); fermer(); if (apres) apres(); } }, 'Supprimer') : null,
         h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
