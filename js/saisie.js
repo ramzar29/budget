@@ -1,6 +1,6 @@
 // Saisie et modification des dépenses / revenus, liste des transactions, confirmation des paies.
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant, ajouterFermable } from './ui.js';
-import { E, categoriesPar, categoriePour, enregistrerFacture, fixeCorrespondant, icone, revenusAConfirmer, donneesCalc } from './etat.js';
+import { E, categoriesPar, categoriePour, enregistrerFacture, fixeCorrespondant, icone, montantsAConfirmer, donneesCalc } from './etat.js';
 import { sauver, supprimer, uuid } from './db.js';
 import { argent, arrondi, aujourdhui, nomMois, calculerMois, versDate, historiqueMontantDe, montantModifie, normaliser } from './calc.js';
 import { synchroniserBientot } from './sync.js';
@@ -268,7 +268,9 @@ export function ecranTransactions(moisTxt, filtreCategorie = null, voir = { fixe
   if (filtreCategorie) lignes = lignes.filter(l => l.categorie === filtreCategorie);
   const groupes = grouper(lignes);
   if (!groupes.length) return h('p', { class: 'vide' }, 'Aucun mouvement pour ce mois.');
-  return listeEntrees(groupes);
+  // Du 1er à la fin du mois (v2.07) ; l'écran s'ouvre sur la ligne « Aujourd'hui » (app.js : placerSurAujourdhui).
+  groupes.sort((a, b) => a[0].date.localeCompare(b[0].date));
+  return listeEntrees(groupes, { jour: moisTxt === aujourdhui().slice(0, 7) ? aujourdhui() : null });
 }
 
 function grouper(lignes) {
@@ -305,16 +307,22 @@ export function rechercherEntrees({ type = 'tout', categorie = '', texte = '', m
   return groupes;
 }
 
-export function listeEntrees(groupes, { avecAnnee = false } = {}) {
+export function listeEntrees(groupes, { avecAnnee = false, jour = null } = {}) {
   const liste = h('ul', { class: 'liste-tx' });
   let dateCourante = null;
   const fmtDate = new Intl.DateTimeFormat('fr-CA', avecAnnee
     ? { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }
     : { weekday: 'long', day: 'numeric', month: 'long' });
+  // jour : ligne « Aujourd'hui » toujours affichée, même sans mouvement ce jour-là.
+  let jourMis = !jour;
+  const ligneJour = () => { jourMis = true; liste.append(h('li', { class: 'date-sep jour-actuel' }, `Aujourd'hui · ${fmtDate.format(versDate(jour))}`)); };
+  const jourVide = () => { ligneJour(); liste.append(h('li', { class: 'jour-vide' }, 'Aucun mouvement aujourd\'hui')); };
   for (const g of groupes) {
     if (g[0].date !== dateCourante) {
       dateCourante = g[0].date;
-      liste.append(h('li', { class: 'date-sep' }, fmtDate.format(versDate(dateCourante))));
+      if (!jourMis && dateCourante > jour) jourVide();
+      if (!jourMis && dateCourante === jour) ligneJour();
+      else liste.append(h('li', { class: 'date-sep' }, fmtDate.format(versDate(dateCourante))));
     }
     const total = arrondi(g.reduce((s, l) => s + Number(l.montant), 0));
     const p = [...g].sort((a, b) => b.montant - a.montant)[0];
@@ -341,25 +349,33 @@ export function listeEntrees(groupes, { avecAnnee = false } = {}) {
         title: g.some(montantModifie) ? 'Montant modifié après l\'enregistrement' : null },
         (p.type === 'revenu' ? '+ ' : '') + argent(total) + (g.some(montantModifie) ? ' *' : ''))));
   }
+  if (!jourMis) jourVide();
   return liste;
 }
 
-/** Confirmation des paies / revenus prévus dont la date est passée. */
+/** Confirmation des revenus et dépenses fixes dont la date est arrivée (case « 🔔 »). */
 export function ouvrirConfirmations() {
-  const aConfirmer = revenusAConfirmer();
+  const aConfirmer = montantsAConfirmer();
   if (!aConfirmer.length) return;
   const fmtDate = new Intl.DateTimeFormat('fr-CA', { weekday: 'long', day: 'numeric', month: 'long' });
-  feuille('Revenus à confirmer', (corps, fermer) => {
-    corps.append(h('p', { class: 'aide' }, 'Vérifie le montant net reçu, modifie-le au besoin, puis confirme.'));
+  feuille('Montants à confirmer', (corps, fermer) => {
+    corps.append(h('p', { class: 'aide' }, 'Vérifie le vrai montant, modifie-le au besoin, puis confirme. Seul ce paiement change, pas les suivants.'));
     for (const t of aConfirmer) {
       const m = champMontant(t.montant);
       const ligne = h('div', { class: 'confirm-ligne' },
-        h('div', {}, h('strong', {}, t.commerce), h('small', {}, fmtDate.format(versDate(t.date)))),
+        h('div', {}, h('strong', {}, t.commerce),
+          h('small', { class: t.type === 'revenu' ? 'positif' : '' }, t.type === 'revenu' ? '💵 Revenu' : '📌 Dépense fixe'),
+          h('small', {}, fmtDate.format(versDate(t.date)))),
         m,
         h('button', { class: 'btn primaire petit', onclick: async () => {
           const v = lireMontant(m.value);
           if (v === null) return toast('Montant invalide', 'erreur');
-          await sauver('Transactions', { ...t, montant: v, statut: 'confirme', saisiPar: t.saisiPar || E.moi });
+          const rec = { ...t, montant: v, statut: 'confirme', saisiPar: t.saisiPar || E.moi };
+          await sauver('Transactions', rec);
+          if (t.type === 'depense' && E.majInteretsMarge) { // paiement d'une marge : ses intérêts suivent le vrai montant
+            E.transactions = E.transactions.map(x => x.id === rec.id ? rec : x);
+            await E.majInteretsMarge();
+          }
           synchroniserBientot();
           ligne.remove();
           toast(`${t.commerce} : ${argent(v)} confirmé ✓`);

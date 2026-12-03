@@ -1,7 +1,7 @@
 // Point d'entrée : démarrage, verrou, navigation et écrans Accueil / Mouvements / Année (Récurrents et Réglages : reglages.js).
 import { h, vider, toast, fermerDerniere, feuille } from './ui.js';
 import { surChangement, getMeta, setMeta } from './db.js';
-import { E, charger, initialiserSiVide, materialiser, donneesCalc, icone, revenusAConfirmer, reglage } from './etat.js';
+import { E, charger, initialiserSiVide, materialiser, donneesCalc, icone, montantsAConfirmer, reglage } from './etat.js';
 import { calculerMois, calculerAnnee, argent, moisCourant, decalerMois, nomMois, nomMoisCourt, finDuMois, aujourdhui, ymd, versDate } from './calc.js';
 import { demarrerSyncAuto, surEtatSync, synchroniser } from './sync.js';
 import { nipDefini, verifierNip, biometrieActive, biometrieDisponible, deverrouillerBiometrie, activerBiometrie, surveillerArrierePlan } from './lock.js';
@@ -134,7 +134,10 @@ async function ecranVerrou() {
 // ------------------------------------------------------------------ navigation
 function aller(ecran, options = {}) {
   if (ecran === 'annee' && !options.mois) options = { ...options, mois: moisCourant() }; // l'onglet Année s'ouvre sur l'année en cours
-  Object.assign(vue, { ecran, filtre: null, recherche: null }, options); dessiner(); window.scrollTo(0, 0);
+  Object.assign(vue, { ecran, filtre: null, recherche: null }, options);
+  cleMouvements = null;
+  dessiner();
+  if (vue.ecran !== 'transactions' || vue.recherche) window.scrollTo(0, 0); // Mouvements se place lui-même sur aujourd'hui
 }
 // Page principale d'une sous-page (pour le bouton retour).
 const PARENTS = { pret: 'econ' };
@@ -212,6 +215,27 @@ function selecteurMois() {
     h('button', { class: 'btn-icone', 'aria-label': 'Mois suivant', onclick: () => { vue.mois = decalerMois(vue.mois, 1); dessiner(); } }, '›'));
 }
 
+// Mouvements (v2.07) : à l'ouverture, au changement de mois ou de filtre, se placer sur aujourd'hui (autre mois : en haut).
+// Un simple redessin (synchro, modification) garde la position.
+let cleMouvements = null;
+function placerSurAujourdhui(positionAvant) {
+  if (vue.ecran !== 'transactions' || vue.recherche) { if (cleMouvements) { cleMouvements = null; window.scrollTo(0, 0); } return; }
+  const cle = [vue.mois, vue.filtre, voir.fixes, voir.saisis].join('|');
+  const barre = racine.querySelector('.barre-mouvements'), jour = racine.querySelector('.jour-actuel');
+  const hEntete = racine.querySelector('.entete').offsetHeight;
+  barre.style.top = hEntete + 'px';
+  let cible = 0;
+  if (jour) {
+    cible = Math.max(0, jour.getBoundingClientRect().top + window.scrollY - hEntete - barre.offsetHeight);
+    // Fin de mois : de la place en bas pour qu'aujourd'hui puisse quand même monter en haut.
+    const main = racine.querySelector('main');
+    const manque = cible + window.innerHeight - (main.getBoundingClientRect().bottom + window.scrollY);
+    if (manque > 0) main.append(h('div', { style: { height: Math.ceil(manque) + 'px' } }));
+  }
+  window.scrollTo(0, cle === cleMouvements ? positionAvant : cible);
+  cleMouvements = cle;
+}
+
 let dessinEnCours = false;
 async function dessiner() {
   if (dessinEnCours) return;
@@ -229,18 +253,20 @@ async function dessiner() {
     // Garder le curseur dans la zone de recherche si une synchro redessine l'écran pendant la frappe.
     const actif = document.activeElement && document.activeElement.id === 'recherche-texte'
       ? { debut: document.activeElement.selectionStart, fin: document.activeElement.selectionEnd } : null;
+    const positionAvant = window.scrollY;
     vider(racine).append(
       h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Écon. Intérêts' }[vue.ecran]
           || (vue.ecran === 'pret' ? (E.prets.find(p => p.id === vue.pretId) || {}).nom || 'Prêt' : '')),
         h('div', { class: 'entete-droite' }, indicateurSync, boutonReglages())),
       h('main', { class: 'contenu' + (E.econVisible ? ' fab-haut' : '') }, contenu),
       barreNav());
+    placerSurAujourdhui(positionAvant);
     if (actif) {
       const champ = document.getElementById('recherche-texte');
       if (champ) { champ.focus(); champ.setSelectionRange(actif.debut, actif.fin); }
     }
 
-    if (!confirmationsMontrees && revenusAConfirmer().length) { confirmationsMontrees = true; setTimeout(ouvrirConfirmations, 400); }
+    if (!confirmationsMontrees && montantsAConfirmer().length) { confirmationsMontrees = true; setTimeout(ouvrirConfirmations, 400); }
   } finally { dessinEnCours = false; }
 }
 
@@ -248,7 +274,7 @@ async function dessiner() {
 function ecranAccueil() {
   const d = donneesCalc();
   const m = calculerMois(d, vue.mois);
-  const aConfirmer = revenusAConfirmer();
+  const aConfirmer = montantsAConfirmer();
   const pct = m.revenus > 0 ? Math.min(100, Math.round(m.depenses / m.revenus * 100)) : (m.depenses > 0 ? 100 : 0);
   const signe = v => v >= 0 ? 'positif' : 'negatif';
   const moisActuel = vue.mois === moisCourant() && vue.mois >= E.debut;
@@ -266,7 +292,7 @@ function ecranAccueil() {
   // Cartes de l'Accueil, dans l'ordre et selon les choix de ce téléphone (« ✏️ Personnaliser l'accueil »).
   const cartes = {
     confirmer: () => aConfirmer.length ? h('button', { class: 'bandeau', onclick: ouvrirConfirmations },
-      `💵 ${aConfirmer.length} revenu${aConfirmer.length > 1 ? 's' : ''} à confirmer`, h('span', {}, '›')) : null,
+      `💵 ${aConfirmer.length} montant${aConfirmer.length > 1 ? 's' : ''} à confirmer`, h('span', {}, '›')) : null,
     resume: () => carteResume(m, pct, signe, parJour),
     rythme: () => vue.mois >= E.debut && vue.mois <= moisCourant() ? carteRythme(m) : null,
     repartition: () => vue.mois >= E.debut ? carteRepartition(m) : null,
@@ -298,7 +324,7 @@ function carteResume(m, pct, signe, parJour) {
 
 // ------------------------------------------------------------------ Accueil personnalisable (v2.02, propre au téléphone)
 const CARTES_ACCUEIL = [
-  ['confirmer', '💵 Revenus à confirmer'], ['resume', '💰 Restant ce mois'], ['rythme', '📈 Rythme du mois'],
+  ['confirmer', '💵 Montants à confirmer'], ['resume', '💰 Restant ce mois'], ['rythme', '📈 Rythme du mois'],
   ['repartition', '🍩 Où va l\'argent'], ['sixmois', '📊 Les 6 derniers mois'], ['avenir', '📅 À venir'],
   ['econ', '🏦 Intérêts économisés']
 ];
@@ -522,11 +548,12 @@ function ecranEntrees() {
 
   if (!vue.recherche) {
     return h('div', {},
-      h('div', { class: 'outils-entrees' }, selecteurMois(), loupe),
-      h('div', { class: 'cases-voir' },
-        caseVoir('fixes', '📌 Fixes et paies', 'fixe'),
-        caseVoir('saisis', '✍️ Saisis par moi', 'saisi')),
-      vue.filtre ? h('button', { class: 'puce filtre', onclick: () => { vue.filtre = null; dessiner(); } }, `${icone(vue.filtre)} ${vue.filtre} ✕`) : null,
+      h('div', { class: 'barre-mouvements' }, // reste visible en haut pendant le défilement
+        h('div', { class: 'outils-entrees' }, selecteurMois(), loupe),
+        h('div', { class: 'cases-voir' },
+          caseVoir('fixes', '📌 Fixes et paies', 'fixe'),
+          caseVoir('saisis', '✍️ Saisis par moi', 'saisi')),
+        vue.filtre ? h('button', { class: 'puce filtre', onclick: () => { vue.filtre = null; dessiner(); } }, `${icone(vue.filtre)} ${vue.filtre} ✕`) : null),
       ecranTransactions(vue.mois, vue.filtre, voir));
   }
 

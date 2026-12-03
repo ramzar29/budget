@@ -179,11 +179,34 @@ export async function materialiser() {
   synchroniserBientot();
 }
 
-/** Paies/revenus prévus dont la date est passée, à confirmer par l'utilisateur courant. */
-export function revenusAConfirmer() {
+// ---------- « 🔔 Me demander de confirmer le montant » (v2.07)
+// Réglage partagé « rappel-<id du revenu ou de la dépense fixe> » : 'oui:AAAA-MM-JJ' (à partir de cette date) ou 'non'.
+// Absent : oui pour un revenu, non pour une dépense fixe. Le préfixe « oui: » évite que Sheets en fasse une date.
+const idRappel = refId => {
+  // Les paiements d'une marge de crédit suivent tous la case de son premier paiement.
+  const marge = E.prets.find(p => !p.supprime && p.genre === 'pret' && p.methode === 'marge' && String(p.fixeId || '').split(',').includes(refId));
+  return 'rappel-' + (marge ? String(marge.fixeId).split(',')[0] : refId);
+};
+const valeurRappel = (refId, type) => String(E.reglages[idRappel(refId)] || (type === 'revenu' ? 'oui:' : 'non'));
+export const rappelActif = (refId, type) => valeurRappel(refId, type).startsWith('oui');
+/** Enregistre la case ; les paiements passés avant aujourd'hui ne seront pas demandés. */
+export async function enregistrerRappel(refId, type, coche) {
+  if (coche === rappelActif(refId, type)) return;
+  const id = idRappel(refId), valeur = coche ? 'oui:' + aujourdhui() : 'non';
+  E.reglages[id] = valeur;
+  await reglage(id, valeur);
+}
+
+/** Revenus et dépenses fixes prévus dont la date est arrivée et dont la case « 🔔 » est cochée. */
+export function montantsAConfirmer() {
   const auj = aujourdhui();
-  return E.transactions.filter(t => !t.supprime && t.type === 'revenu' && t.statut === 'prevu' &&
-    t.date <= auj && (!t.saisiPar || t.saisiPar === E.moi))
+  const demande = t => {
+    if (t.type !== 'revenu' && !String(t.id).startsWith('fixe-')) return false; // pas les intérêts calculés
+    const v = valeurRappel(t.refId, t.type);
+    return v.startsWith('oui') && t.date >= v.slice(4);
+  };
+  return E.transactions.filter(t => !t.supprime && t.statut === 'prevu' &&
+    t.date <= auj && (!t.saisiPar || t.saisiPar === E.moi) && demande(t))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 

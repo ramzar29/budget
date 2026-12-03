@@ -369,3 +369,9 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .carte-paiement { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; font: inherit; color: var(--texte);
   background: var(--carte); border: 1px solid var(--bleu-bord); border-radius: 10px; padding: 10px 12px; }
 .carte-paiement small { display: block; color: var(--doux) !important; margin-top: 2px; }
+
+/* v2.07 : Mouvements à partir d'aujourd'hui, case « 🔔 » */
+.barre-mouvements { position: sticky; top: 56px; z-index: 4; background: var(--fond); margin: 0 -16px; padding: 0 16px 1px; }
+.date-sep.jour-actuel { color: var(--accent); font-size: .88rem; }
+.jour-vide { color: var(--doux); font-size: .85rem; padding: 6px 2px 10px; }
+.case-rappel { margin: 4px 0 12px; display: flex; flex-direction: column; gap: 4px; }

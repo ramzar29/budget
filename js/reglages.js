@@ -1,6 +1,6 @@
 // Écran Réglages (profil, sécurité, synchro, catégories, commerces) et onglet Récurrents (revenus récurrents, dépenses fixes).
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
-import { E, categoriesPar, icone, reglage, rafraichirPrevus, utilisateurs, epicerie } from './etat.js';
+import { E, categoriesPar, icone, reglage, rafraichirPrevus, utilisateurs, epicerie, rappelActif, enregistrerRappel } from './etat.js';
 import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
@@ -73,7 +73,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.06'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.07'));
   return racine;
 }
 
@@ -274,6 +274,14 @@ export function configurerSync(rafraichir) {
   });
 }
 
+/** Case « 🔔 Me demander de confirmer le montant » (revenus et dépenses fixes, v2.07). */
+function caseRappel(refId, type) {
+  const coche = h('input', { type: 'checkbox', checked: rappelActif(refId, type) });
+  return { coche, element: h('div', { class: 'case-rappel' },
+    h('label', { class: 'case' }, coche, ' 🔔 Me demander de confirmer le montant'),
+    h('small', { class: 'aide' }, 'Quand la date arrive, l\'app demande le vrai montant à l\'ouverture. Décochée : le montant prévu est compté tel quel.')) };
+}
+
 // ------------------------------------------------------------------ Revenus récurrents
 function modifierRevenu(r, rafraichir) {
   const nouveau = !r;
@@ -294,6 +302,7 @@ function modifierRevenu(r, rafraichir) {
     const montant = champMontant(nouveau ? '' : montantA(r, aujourdhui()));
     const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
     const actif = h('input', { type: 'checkbox', checked: r.actif !== false });
+    const rappel = caseRappel(r.id, 'revenu');
 
     const histTexte = hist.length > 1 ? h('small', { class: 'aide' }, 'Historique : ',
       hist.map(e => `${argent(e.montant)} dès le ${e.du}`).join(' · ')) : null;
@@ -315,17 +324,19 @@ function modifierRevenu(r, rafraichir) {
       const rec = { ...r, nom: nom.value.trim(), personne: personne.value, ...q,
         categorie: c, sousCategorie: s, montant: h2[h2.length - 1].montant, historique: JSON.stringify(h2), actif: actif.checked };
       await sauver('Revenus', rec);
+      await enregistrerRappel(rec.id, 'revenu', rappel.coche.checked);
       E.revenus = E.revenus.filter(x => x.id !== rec.id).concat(rec);
       await rafraichirPrevus(rec.id);
       fermer(); rafraichir(); toast('Revenu enregistré ✓');
     } },
       champ('Nom', nom),
-      champ('Personne', personne, 'La confirmation de chaque paie apparaît seulement sur le téléphone de cette personne.'),
+      champ('Personne', personne, 'La demande de confirmation apparaît seulement sur le téléphone de cette personne.'),
       quand.element,
       champ('Catégorie', cat),
       champ('Montant net par versement', montant),
       nouveau ? null : champ('Ce montant s\'applique à partir du', aPartirDu, 'Les versements avant cette date gardent l\'ancien montant.'),
       histTexte,
+      rappel.element,
       h('label', { class: 'case' }, actif, ' Actif'),
       h('div', { class: 'rangee-boutons' },
         nouveau ? null : h('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -404,6 +415,7 @@ export function modifierFixe(f, rafraichir) {
     type.addEventListener('change', () => { construireQuand({ ...f, ...quand.brut() }); majType(); });
     const motsCles = h('input', { type: 'text', value: f.motsCles || '', placeholder: 'Ex. : hydro, hydro-quebec' });
     const actif = h('input', { type: 'checkbox', checked: f.actif !== false });
+    const rappel = caseRappel(f.id, 'depense');
 
     majType();
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
@@ -418,6 +430,7 @@ export function modifierFixe(f, rafraichir) {
         const rec = { ...base, nom: nom.value.trim(), categorie: c, sousCategorie: s,
           motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked };
         await sauver('DepensesFixes', rec);
+        await enregistrerRappel(rec.id, 'depense', rappel.coche.checked);
         E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
         await rafraichirPrevus(rec.id);
         await enregistrerMargeDeFixe(rec, pret, lm);
@@ -451,6 +464,7 @@ export function modifierFixe(f, rafraichir) {
       const rec = { ...f, nom: nom.value.trim(), categorie: c, sousCategorie: s, montant: h2[h2.length - 1].montant, ...q,
         historique: JSON.stringify(h2), motsCles: motsCles.value.split(',').map(normaliser).filter(Boolean).join('|'), actif: actif.checked };
       await sauver('DepensesFixes', rec);
+      await enregistrerRappel(rec.id, 'depense', rappel.coche.checked);
       E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
       await rafraichirPrevus(rec.id);
       if (changeDeType) await (typeActuel === 'marge' ? retirerMarge(pret) : retirerPret(pret.id));
@@ -462,7 +476,7 @@ export function modifierFixe(f, rafraichir) {
     } },
       champ('Type', type),
       champ('Nom', nom), champ('Catégorie', cat),
-      blocPaiement, zoneMarge,
+      blocPaiement, zoneMarge, rappel.element,
       champs.element, champsM.element, notePret, sections,
       champ('Mots-clés de la facture (facultatif)', motsCles, 'Si une facture contient un de ces mots, l\'app proposera de remplacer cette dépense fixe.'),
       h('label', { class: 'case' }, actif, ' Active'),
