@@ -10,7 +10,7 @@ import { ouvrirSaisie, selectCategorie, decouper } from './saisie.js';
 import { blocQuand } from './quand.js';
 import { synchroniserBientot } from './sync.js';
 import { modifierFixe } from './reglages.js';
-import { analyser, apercu, soldeCalcule, depuisJour, versJour, valide, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
+import { analyser, apercu, soldeCalcule, depuisJour, versJour, valide, tauxAu, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
 
 const SEP = '¦';
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -111,7 +111,10 @@ function ecartFinPrevue(a) {
 /** Somme des paiements supplémentaires d'un prêt (marge : depuis la dernière remise à zéro). */
 const verseExtra = a => Math.round(a.extrasComptes.reduce((s, e) => s + e.montant, 0) * 100) / 100;
 const depuisRemise = a => a.remise ? `depuis le ${dateCourte(a.remise)}` : '';
-const detailExtra = (a, e) => e.avantRemise ? 'Avant la remise à zéro' : `−${argent(e.economie)} d'intérêts${gain(a, e) ? ' · ' + gain(a, e) : ''}`;
+const detailExtra = (a, e) => e.avantRemise ? 'Avant la remise à zéro' : e.aVenir ? 'À venir'
+  : `−${argent(e.economie)} d'intérêts${a.p.pret.marge ? ' à ce jour' : ''}${gain(a, e) ? ' · ' + gain(a, e) : ''}`;
+/** Marge : « ≈ 0,52 $/jour maintenant » (économie quotidienne actuelle grâce à tous les paiements). */
+const parJourTexte = a => a.p.pret.marge && a.parJour > 0 ? `≈ ${argent(a.parJour)}/jour maintenant` : '';
 const detailRetrait = (r, defaut) => [r.note || defaut, r.reference === 'zero' ? '🔄 économies remises à zéro' : ''].filter(Boolean).join(' · ');
 const griser = (el, e) => { if (e.avantRemise) el.classList.add('avant-remise'); return el; };
 const finTexte = a => a.complet.finJamais ? (a.p.pret.marge ? 'jamais au rythme actuel des paiements' : 'jamais (le paiement ne couvre pas les intérêts)') : dateLongue(depuisJour(a.complet.fin));
@@ -247,7 +250,7 @@ function ecranMarge(pret, a, racine, boutonModifier) {
       h('div', {}, h('small', {}, 'Solde aujourd\'hui (calculé)'), h('strong', {}, argent(rep.solde))),
       h('div', {}, h('small', {}, 'Taux actuel'), h('strong', {}, tauxActuel ? pourcent(tauxActuel.taux) : '—'), h('small', { class: 'detail' }, 'chaque jour, sans intérêts sur les intérêts')),
       h('div', {}, h('small', {}, 'Intérêts accumulés ce mois-ci'), h('strong', {}, argent(rep.accumule || 0)), h('small', { class: 'detail' }, 'prélevés le 1er du mois')),
-      h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(a.economie)), h('small', { class: 'detail' }, [depuisRemise(a), gain(a)].filter(Boolean).join(' · '))),
+      h('div', {}, h('small', {}, 'Intérêts économisés à ce jour'), h('strong', { class: 'positif' }, argent(a.economie)), h('small', { class: 'detail' }, ['tous tes paiements', depuisRemise(a), parJourTexte(a)].filter(Boolean).join(' · '))),
       h('div', { class: 'pleine' }, h('small', {}, 'Paiements : ' + (fixesDeMarge(pret).map(f => `${argent(montantFixe(f, aujourdhui()))} ${libelleFrequence(f.frequence).toLowerCase()}`).join(' + ') || 'aucun')))),
     h('div', { class: 'ligne-parjour' }, `🏁 Remboursée : ${finTexte(a)}`)));
   racine.append(boutonModifier);
@@ -317,6 +320,7 @@ function blocPrevision(pret, a, autofocus = false) {
         h('li', {}, `${a.p.pret.marge ? 'Remboursée' : 'Dernier paiement'} : ${r.finJamais ? 'jamais' : dateLongue(depuisJour(r.fin))}`),
         r.soldeRenouv !== null && a.renouv > a.auj ? h('li', {}, `Solde au renouvellement : ${argent(r.soldeRenouv)}`) : null,
         a.remise && date.value <= a.remise ? h('li', {}, `Ne comptera pas dans le cumulatif : la date doit être après la remise à zéro du ${dateCourte(a.remise)}`)
+          : a.p.pret.marge ? h('li', {}, `≈ ${argent(m * tauxAu(a.p, versJour(date.value)).taux / 100 / 365)} d'intérêts économisés de plus chaque jour à partir de cette date`)
           : h('li', {}, `Cumulatif après ce paiement : ${argent(verseExtra(a) + m)} remboursés en extra → ${argent(a.economie + r.economie)} d'intérêts économisés`)));
   };
   montant.addEventListener('input', maj);
@@ -370,10 +374,12 @@ function voirExtra(pret, e, apres) {
     corps.append(
       h('p', {}, h('strong', {}, `${argent(e.montant)} le ${dateLongue(e.date)}`)),
       e.avantRemise ? h('p', {}, 'Ce paiement a été fait avant la remise à zéro : il ne compte plus dans les intérêts économisés. Ton solde en tient toujours compte.')
-        : h('p', {}, `Intérêts économisés : `, h('strong', { class: 'positif' }, argent(e.economie)),
+        : e.aVenir ? h('p', {}, 'Paiement à venir : il commencera à faire économiser des intérêts à sa date.')
+        : h('p', {}, estMarge(pret) ? 'Intérêts économisés à ce jour : ' : 'Intérêts économisés : ', h('strong', { class: 'positif' }, argent(e.economie)),
         estMarge(pret) ? (e.joursGagnes ? ' · ' + pluriel(e.joursGagnes, 'jour') + ' plus tôt' : '') : e.paiementsEnMoins ? ` · ${pluriel(e.paiementsEnMoins, 'paiement')} de moins` : ''),
-      e.avantRemise ? '' : h('p', { class: 'aide' }, 'L\'économie de chaque paiement est calculée en plus des paiements faits avant lui, jusqu\'à la fin du prêt '
-        + '(avec le taux actuel pour la suite).'),
+      e.avantRemise || e.aVenir ? '' : h('p', { class: 'aide' }, estMarge(pret)
+        ? 'Chaque jour depuis ce paiement, le solde de la marge est plus bas de ce montant, donc les intérêts du jour aussi. C\'est le total de ces petites économies jusqu\'à aujourd\'hui.'
+        : 'L\'économie de chaque paiement est calculée en plus des paiements faits avant lui, jusqu\'à la fin du prêt (avec le taux actuel pour la suite).'),
       h('p', { class: 'aide' }, tx ? 'Une dépense correspondante est dans ton budget.' : 'Aucune dépense liée dans le budget.'),
       h('div', { class: 'rangee-boutons' },
         h('button', { type: 'button', class: 'btn danger', onclick: async () => {
@@ -685,7 +691,7 @@ export function sectionsMarge(pretId) {
     const a = analyse(pretId);
     boite.append(
       a ? h('div', { class: 'ligne-total' }, h('span', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`),
-        h('strong', { class: 'positif' }, `${a.economie ? '−' : ''}${argent(a.economie)} d'intérêts${a.remise ? ' ' + depuisRemise(a) : ''}`)) : null,
+        h('strong', { class: 'positif' }, `${a.economie ? '−' : ''}${argent(a.economie)} d'intérêts à ce jour${a.remise ? ' ' + depuisRemise(a) : ''}`)) : null,
       a ? h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire') : null,
       a ? section('💸 Paiements supplémentaires', ...(a.extras.length ? [...a.extras].reverse().map(e => griser(rangee(`${dateCourte(e.date)} · ${argent(e.montant)}`,
         detailExtra(a, e), () => voirExtra(pret, e, dessiner)), e)) : [h('p', { class: 'aide' }, 'Aucun pour l\'instant.')])) : null,

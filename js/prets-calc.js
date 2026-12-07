@@ -24,6 +24,9 @@
 // contient jamais les intérêts). Le 1er du mois, les intérêts accumulés sont prélevés dans le compte (dépense à part) :
 // ils ne s'ajoutent pas au solde. Les paiements viennent des dépenses fixes reliées (Map jour → montant, fournie par prets.js),
 // donc plusieurs paiements de fréquences différentes sont possibles. categorie/sousCategorie = catégorie des intérêts.
+// Convention : l'intérêt d'un jour = solde à la FIN de ce jour × taux ÷ 365 (il entre dans acc au tour du lendemain).
+// v2.12 : « accumulés ce mois-ci » compte aussi la journée d'aujourd'hui (comme la banque). Les intérêts économisés d'une
+// marge = intérêts sans AUCUN paiement (réguliers et extras) − intérêts réels, jour par jour, jusqu'à aujourd'hui.
 
 const MS = 86400000;
 const r2 = n => Math.round(n * 100) / 100;
@@ -142,7 +145,7 @@ export function simuler(p, extras, opts = {}) {
 }
 
 /** Marge de crédit : intérêts simples chaque jour, prélevés le 1er du mois (res.mensuels), plusieurs paiements. */
-function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [] } = {}) {
+function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [], jusqua = null, depuis = null, sansApres = null } = {}) {
   const c = p.pret;
   const ajouter = (m, j, v) => m.set(j, (m.get(j) || 0) + v);
   const ext = new Map(); for (const e of extras) ajouter(ext, e.jour, e.montant);
@@ -151,9 +154,12 @@ function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [] }
   const ajust = new Map(p.ajustements.map(a => [a.jour, a.montant]));
   const voulus = new Set(reperes);
   const res = { fin: null, finJamais: false, interets: 0, paiements: 0, lignes: [], reperes: {}, deltas: {}, mensuels: [] };
-  let solde = c.solde, j = c.jourDepart, acc = 0;
+  let solde = c.solde, j = c.jourDepart, acc = 0, cumul = 0;
   for (const r of reperes) if (r <= j) res.reperes[r] = { solde, interets: 0, accumule: 0 };
   const limite = j + 366 * 50;
+  const duJour = jour => solde * tauxAu(p, jour).taux / 100 / 365; // intérêt du jour sur le solde de fin de journée
+  const compte = jour => depuis === null || jour > depuis;
+  const arreter = jour => { res.ajour = cumul + (compte(jour) ? duJour(jour) : 0); res.soldeAjour = solde; };
   const ligne = (jour, champs) => {
     if (!lignes) return;
     const der = res.lignes[res.lignes.length - 1];
@@ -163,8 +169,9 @@ function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [] }
   while (true) {
     j++;
     if (j > limite) { res.finJamais = true; break; }
-    const t = tauxAu(p, j);
-    acc += solde * t.taux / 100 / 365;
+    const veille = solde * tauxAu(p, j - 1).taux / 100 / 365;
+    acc += veille;
+    if (compte(j - 1)) cumul += veille;
     if (new Date(j * MS).getUTCDate() === 1 && acc > 0) {
       const interet = r2(acc); acc = 0;
       res.interets += interet; res.mensuels.push({ jour: j, interet });
@@ -172,16 +179,19 @@ function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [] }
     }
     const r = ret.get(j);
     if (r) { solde = r2(solde + r); ligne(j, { capital: -r }); }
-    const pm = c.paiements.get(j);
+    const paye = sansApres === null || j <= sansApres;
+    const pm = paye && c.paiements.get(j);
     if (pm && solde > 0) { const v = Math.min(pm, solde); solde = r2(solde - v); res.paiements++; ligne(j, { capital: v }); }
-    const e = ext.get(j);
+    const e = paye && ext.get(j);
     if (e && solde > 0) { const v = Math.min(e, solde); solde = r2(solde - v); ligne(j, { extra: v }); }
     if (ajust.has(j)) {
       if (deltas) solde = Math.max(0, r2(solde + (deltas[j] || 0)));
       else { res.deltas[j] = ajust.get(j) - solde; solde = ajust.get(j); }
     }
-    if (voulus.has(j)) res.reperes[j] = { solde, interets: res.interets + acc, accumule: r2(acc) };
+    if (voulus.has(j)) res.reperes[j] = { solde, interets: res.interets + acc, accumule: r2(acc + duJour(j)) };
+    if (jusqua !== null && j >= jusqua) { arreter(j); break; }
     if (solde <= 0.005 && j >= dernierRetrait && j > c.jourDepart) {
+      if (jusqua !== null) { arreter(j); break; }
       if (acc > 0.005) { // derniers intérêts, prélevés le 1er du mois suivant
         const d = new Date(j * MS), premier = Math.round(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / MS);
         res.interets += r2(acc); res.mensuels.push({ jour: premier, interet: r2(acc) });
@@ -192,6 +202,22 @@ function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [] }
   }
   for (const r of reperes) if (!res.reperes[r]) res.reperes[r] = { solde: res.finJamais ? solde : 0, interets: res.interets, accumule: 0 };
   return res;
+}
+
+/** Marge : intérêts économisés jusqu'à aujourd'hui (tous les paiements depuis debut), au total et par paiement supplémentaire. */
+function economiesMarge(p, auj, deltas, debut, extrasAvant) {
+  if (auj <= debut) return { economie: 0, parJour: 0, parExtra: new Map() };
+  const opt = { deltas, jusqua: auj, depuis: debut };
+  const reel = simulerMarge(p, p.extras, opt);
+  const sans = simulerMarge(p, extrasAvant, { ...opt, sansApres: debut });
+  const parExtra = new Map();
+  p.extras.forEach((e, i) => {
+    if (e.jour <= debut || e.jour > auj) return;
+    const sansCeluiLa = simulerMarge(p, p.extras.filter((_, k) => k !== i), opt);
+    parExtra.set(i, r2(sansCeluiLa.ajour - reel.ajour));
+  });
+  const parJour = Math.max(0, sans.soldeAjour - reel.soldeAjour) * tauxAu(p, auj).taux / 100 / 365;
+  return { economie: Math.max(0, r2(sans.ajour - reel.ajour)), parJour: r2(parJour), parExtra };
 }
 
 const joursEntre = (avant, apres) => (avant.fin === null || apres.fin === null) ? 0 : Math.max(0, avant.fin - apres.fin);
@@ -222,8 +248,16 @@ export function analyser(recs, pretId, aujourdhui, { detail = true, paiements = 
       avant = apres;
     });
   }
-  return { p, complet, base, extras, auj, renouv, remise: remise ? remise.date : null, extrasComptes: p.extras.slice(nbAvant),
+  const a = { p, complet, base, extras, auj, renouv, remise: remise ? remise.date : null, extrasComptes: p.extras.slice(nbAvant),
     economie: r2(base.interets - complet.interets), paiementsEnMoins: base.paiements - complet.paiements, joursGagnes: joursEntre(base, complet) };
+  if (p.pret.marge) {
+    const debut = remise ? remise.jour : p.pret.jourDepart;
+    const m = economiesMarge(p, auj, complet.deltas, debut, p.extras.slice(0, nbAvant));
+    a.economie = m.economie; a.parJour = m.parJour;
+    // Économie d'un paiement supplémentaire = jusqu'à aujourd'hui ; un paiement à venir n'a encore rien économisé.
+    a.extras.forEach((x, k) => { if (!x.avantRemise) { x.economie = m.parExtra.get(k) || 0; x.aVenir = x.jour > auj; } }); // a.extras[k] = p.extras[k]
+  }
+  return a;
 }
 
 /** Prévision d'un nouveau paiement supplémentaire (avant de l'enregistrer). */
