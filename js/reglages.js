@@ -5,6 +5,7 @@ import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
 import { blocQuand } from './quand.js';
+import { transfererVersAndroid } from './transfert.js';
 import { FREQ_PRET, pretDeFixe, champsPret, sectionsPret, enregistrerPretDeFixe, retirerPret, estMarge, margeDuPaiement, fixeDuPret, resumeMarge, zonePaiementsMarge,
   champsMarge, sectionsMarge, enregistrerMargeDeFixe, retirerMarge } from './prets.js';
 import qrcode from './qrcode.js'; // copie locale (aucun site externe : le code QR contient le jeton)
@@ -51,7 +52,8 @@ export async function ecranReglages(rafraichir) {
   // ---- Partage
   racine.append(section('👥 Partager le budget',
     rangee('📤 Envoyer l\'app', 'Le lien pour l\'installer (aucun secret dedans)', () => envoyerApp()),
-    rangee('🔗 Relier un autre téléphone', 'Code QR à scanner : même budget, sans ton compte Google', () => relierTelephone())));
+    rangee('🔗 Relier un autre téléphone', 'Code QR à scanner : même budget, sans ton compte Google', () => relierTelephone()),
+    rangee('📦 Transférer vers l\'app Android', 'Crée un fichier avec tout ton budget pour l\'app Android Budget', () => transfererVersAndroid())));
 
   // ---- Écon. Intérêts (propre à ce téléphone)
   racine.append(section('💰 Écon. Intérêts',
@@ -73,7 +75,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.12'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.13'));
   return racine;
 }
 
