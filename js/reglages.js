@@ -51,12 +51,12 @@ export async function ecranReglages(rafraichir) {
     rangee('📤 Envoyer l\'app', 'Le lien pour l\'installer : chaque personne a sa propre démo, vide au départ', () => envoyerApp()),
     rangee('📦 Transférer vers l\'app Android', 'Crée un fichier avec ton budget pour l\'app Android Budget', () => transfererVersAndroid())));
 
-  // ---- Écon. Intérêts (propre à ce téléphone)
-  racine.append(section('💰 Écon. Intérêts',
+  // ---- Prêts (propre à ce téléphone)
+  racine.append(section('🏦 Prêts',
     rangee('Afficher l\'onglet sur ce téléphone', E.econVisible ? 'Oui' : 'Non — l\'onglet est caché', async () => {
       E.econVisible = !E.econVisible;
       await setMeta('econVisible', E.econVisible);
-      toast(E.econVisible ? 'Onglet Écon. Intérêts affiché ✓' : 'Onglet Écon. Intérêts caché');
+      toast(E.econVisible ? 'Onglet Prêts affiché ✓' : 'Onglet Prêts caché');
       rafraichir();
     }, E.econVisible ? '✓' : '○'),
     h('p', { class: 'aide' }, 'Prêts, paiements supplémentaires et intérêts économisés. Ce choix ne touche que ce téléphone ; '
@@ -76,7 +76,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
     h('p', { class: 'aide' }, 'Efface tout ce qui a été entré sur ce téléphone, pour repartir à neuf.')));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.16'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.17'));
   return racine;
 }
 
@@ -380,7 +380,7 @@ function etiquettePret(f) {
   const m = margeDuPaiement(f.id);
   return m ? ` · 💳 paiement de « ${m.nom} »` : '';
 }
-// Type « Standard » ou « Prêt détaillé » (v2.01) : un prêt détaillé ajoute le calcul des intérêts (onglet Écon. Intérêts).
+// Type « Standard » ou « Prêt détaillé » (v2.01) : un prêt détaillé ajoute le calcul des intérêts (onglet Prêts).
 export function modifierFixe(f, rafraichir) {
   // Paiement secondaire d'une marge : ouvrir la fiche de la marge.
   const margeParent = f && margeDuPaiement(f.id);

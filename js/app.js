@@ -170,7 +170,7 @@ function installerRetour() {
   });
 }
 
-// Avec l'onglet Écon. Intérêts (réglage propre au téléphone) : 5 onglets, et le ＋ reste centré juste au-dessus.
+// Avec l'onglet Prêts (réglage propre au téléphone) : 5 onglets, et le ＋ reste centré juste au-dessus.
 function barreNav() {
   const item = (id, ic, txt, actif = vue.ecran === id) => h('button', { class: 'nav-item' + (actif ? ' actif' : ''), onclick: () => aller(id), 'aria-label': txt },
     h('span', { class: 'nav-ic' }, ic), h('span', {}, txt));
@@ -179,7 +179,7 @@ function barreNav() {
     return h('nav', { class: 'barre-nav cinq' }, fab,
       item('accueil', '🏠', 'Accueil'), item('transactions', '📋', 'Mouvements'),
       item('recurrents', '🔁', 'Récurrents'), item('annee', '📅', 'Année'),
-      item('econ', '💰', 'Écon. Intérêts', vue.ecran === 'econ' || vue.ecran === 'pret'));
+      item('econ', '🏦', 'Prêts', vue.ecran === 'econ' || vue.ecran === 'pret'));
   }
   return h('nav', { class: 'barre-nav' },
     item('accueil', '🏠', 'Accueil'), item('transactions', '📋', 'Mouvements'), fab,
@@ -252,7 +252,7 @@ async function dessiner() {
       ? { debut: document.activeElement.selectionStart, fin: document.activeElement.selectionEnd } : null;
     const positionAvant = window.scrollY;
     vider(racine).append(
-      h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget Démo', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Écon. Intérêts' }[vue.ecran]
+      h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget Démo', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Prêts et marges' }[vue.ecran]
           || (vue.ecran === 'pret' ? (E.prets.find(p => p.id === vue.pretId) || {}).nom || 'Prêt' : '')),
         h('div', { class: 'entete-droite' }, boutonReglages())), // v2.15 (démo) : pas d'indicateur de synchro
       h('main', { class: 'contenu' + (E.econVisible ? ' fab-haut' : '') }, contenu),
@@ -323,7 +323,7 @@ function carteResume(m, pct, signe, parJour) {
 const CARTES_ACCUEIL = [
   ['confirmer', '💵 Montants à confirmer'], ['resume', '💰 Restant ce mois'], ['rythme', '📈 Rythme du mois'],
   ['repartition', '🍩 Où va l\'argent'], ['sixmois', '📊 Les 6 derniers mois'], ['avenir', '📅 À venir'],
-  ['econ', '🏦 Intérêts économisés']
+  ['econ', '🏦 Prêts']
 ];
 /** Ordre et visibilité des cartes : choix enregistré, complété par les cartes ajoutées depuis (visibles par défaut). */
 function choixAccueil() {
@@ -336,7 +336,7 @@ function carteEcon() {
   const r = resumeEcon();
   if (!r) return null;
   return h('button', { class: 'carte carte-pret', onclick: () => aller('econ') },
-    h('div', { class: 'pret-tete' }, h('strong', {}, '🏦 Intérêts économisés'), h('span', { class: 'chevron' }, '›')),
+    h('div', { class: 'pret-tete' }, h('strong', {}, '🏦 Prêts'), h('span', { class: 'chevron' }, '›')),
     h('div', { class: 'deux-col' },
       h('div', {}, h('small', {}, 'Remboursé en extra'), h('strong', {}, argent(r.verse))),
       h('div', {}, h('small', {}, 'Intérêts économisés'), h('strong', { class: 'positif' }, argent(r.total)))));

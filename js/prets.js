@@ -1,6 +1,6 @@
 // Prêts détaillés (hypothèque, prêt lié…) : paiements supplémentaires et intérêts économisés. Le calcul est dans prets-calc.js.
 // v2.01 : un prêt se crée et se modifie dans la fiche de sa dépense fixe (Récurrents, type « Prêt détaillé ») ;
-// l'onglet « Écon. Intérêts » est en lecture seule (+ simulateur). Un paiement supplémentaire s'entre dans la fiche
+// l'onglet « Prêts » est en lecture seule (+ simulateur). Un paiement supplémentaire s'entre dans la fiche
 // ou avec le ＋ (dépense dans la catégorie du prêt → « C'est un paiement supplémentaire ? »).
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
 import { E, rafraichirPrevus, categoriesPar } from './etat.js';
