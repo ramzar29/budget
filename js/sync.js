@@ -1,12 +1,17 @@
 // Synchronisation avec le Google Sheets (via l'Apps Script déployé en application Web).
 import { TABLES, tous, ecrireBrut, getMeta, setMeta, nbASynchroniser } from './db.js';
 
+// v2.15 : app de DÉMONSTRATION : aucune synchro, jamais (même si une adresse et un jeton restent sur un téléphone).
+// Les données entrées restent seulement sur ce téléphone ; rien ne peut aller dans le vrai Google Sheets.
+export const DEMO = true;
+
 const etat = { enCours: false, derniere: null, erreur: null, enAttente: 0 };
 const ecouteurs = new Set();
 export const surEtatSync = fn => { ecouteurs.add(fn); fn(etat); return () => ecouteurs.delete(fn); };
 const diffuser = () => ecouteurs.forEach(fn => fn(etat));
 
 async function appeler(corps) {
+  if (DEMO) throw new Error('demo');
   const url = await getMeta('apiUrl');
   const jeton = await getMeta('jeton');
   if (!url || !jeton) throw new Error('non-configure');
@@ -24,6 +29,7 @@ async function appeler(corps) {
 
 /** Vérifie l'adresse et le jeton (bouton « Tester » des réglages). */
 export async function tester(url, jeton) {
+  if (DEMO) throw new Error('demo');
   const rep = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ jeton, action: 'ping' }), redirect: 'follow'
@@ -41,6 +47,7 @@ function nettoyer(r) {
 
 let relance = null;
 export async function synchroniser() {
+  if (DEMO) return;
   if (etat.enCours) { relance = true; return; }
   if (!navigator.onLine) { etat.enAttente = await nbASynchroniser(); diffuser(); return; }
   etat.enCours = true; etat.erreur = null; diffuser();
@@ -100,11 +107,13 @@ export async function synchroniser() {
 let minuterie;
 /** Demande une synchro bientôt (regroupe plusieurs saisies rapprochées). */
 export function synchroniserBientot(delai = 1500) {
+  if (DEMO) return;
   clearTimeout(minuterie);
   minuterie = setTimeout(synchroniser, delai);
 }
 
 export async function demarrerSyncAuto() {
+  if (DEMO) return;
   etat.derniere = (await getMeta('derniereSyncLocale')) ? new Date(await getMeta('derniereSyncLocale')) : null;
   etat.enAttente = await nbASynchroniser();
   diffuser();

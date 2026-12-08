@@ -44,16 +44,11 @@ export async function ecranReglages(rafraichir) {
       rafraichir();
     }) : h('p', { class: 'aide' }, 'Biométrie non disponible sur cet appareil (NIP seulement).')));
 
-  // ---- Synchro
-  racine.append(section('🔄 Synchronisation',
-    rangee('Connexion au Google Sheets', apiUrl ? 'Configurée' : 'À configurer', () => configurerSync(rafraichir)),
-    rangee('Synchroniser maintenant', null, async () => { await synchroniser(); toast('Synchro lancée'); }, '↻')));
+  // v2.15 (démo) : plus de section Synchronisation (sync.js DEMO).
 
   // ---- Partage
   racine.append(section('👥 Partager le budget',
-    rangee('📤 Envoyer l\'app', 'Le lien pour l\'installer (aucun secret dedans)', () => envoyerApp()),
-    rangee('🔗 Relier un autre téléphone', 'Code QR à scanner : même budget, sans ton compte Google', () => relierTelephone()),
-    rangee('📦 Transférer vers l\'app Android', 'Crée un fichier avec tout ton budget pour l\'app Android Budget', () => transfererVersAndroid())));
+    rangee('📤 Envoyer l\'app', 'Le lien pour l\'installer : chaque personne a sa propre démo, vide au départ', () => envoyerApp())));
 
   // ---- Écon. Intérêts (propre à ce téléphone)
   racine.append(section('💰 Écon. Intérêts',
@@ -78,9 +73,9 @@ export async function ecranReglages(rafraichir) {
   // ---- Démonstration (v2.14)
   racine.append(section('🧹 Démonstration',
     rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
-    h('p', { class: 'aide' }, 'Ton vrai budget est maintenant dans l\'app Android. Le Google Sheets n\'est pas modifié.')));
+    h('p', { class: 'aide' }, 'Efface tout ce qui a été entré sur ce téléphone, pour repartir à neuf.')));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.14'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.15'));
   return racine;
 }
 

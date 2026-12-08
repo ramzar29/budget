@@ -5,7 +5,7 @@ import { h, vider, fermerDerniere, toast } from './ui.js';
 import { surChangement, getMeta } from './db.js';
 import { E, charger } from './etat.js';
 import { argent } from './calc.js';
-import { demarrerSyncAuto, surEtatSync, synchroniserBientot } from './sync.js';
+import { demarrerSyncAuto, surEtatSync, synchroniserBientot, DEMO } from './sync.js';
 import { prendrePhoto, lirePhoto } from './ocr.js';
 import { ouvrirCamera } from './camera.js';
 
@@ -28,7 +28,7 @@ async function demarrer() {
   installerRetour();
   surChangement(charger);
   surEtatSync(e => {
-    envoi.textContent = !derniere ? '' : e.enCours ? 'Envoi…' : e.enAttente || e.erreur ? 'Gardée sur le téléphone : elle sera envoyée plus tard.' : 'Envoyée ✓';
+    envoi.textContent = !derniere || DEMO ? '' : e.enCours ? 'Envoi…' : e.enAttente || e.erreur ? 'Gardée sur le téléphone : elle sera envoyée plus tard.' : 'Envoyée ✓';
   });
   demarrerSyncAuto();
   // Caméra fermée dès qu'on quitte l'app ; rouverte au retour, sauf si une facture est en cours.

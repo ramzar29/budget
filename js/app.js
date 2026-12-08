@@ -18,7 +18,6 @@ let confirmationsMontrees = false;
 // ------------------------------------------------------------------ démarrage
 async function demarrer() {
   installerMisesAJour();
-  await lireLienRelier();
   await initialiserSiVide();
   await charger();
   if (!(await nipDefini())) return accueilPremiereFois();
@@ -77,14 +76,14 @@ async function apresDeverrouillage() {
     history.pushState({ budget: 'tampon' }, ''); // réarme le bouton retour après un reverrouillage
   }
   dessiner();
-  if (await getMeta('relierEnAttente')) configurerSync(dessiner); // téléphone déjà configuré qui scanne un code
 }
 
 async function accueilPremiereFois() {
   vider(racine).append(h('div', { class: 'bienvenue' },
     h('div', { class: 'logo' }, '💰'),
     h('h1', {}, 'Budget Démo'),
-    h('p', {}, 'Suivi des dépenses et des revenus, synchronisé avec ton Google Sheets.'),
+    h('p', {}, 'Suivi des dépenses et des revenus.'),
+    h('p', { class: 'aide' }, 'Version de démonstration : les données restent sur ce téléphone.'),
     h('button', { class: 'btn primaire large', onclick: configurationInitiale }, 'Commencer')));
 }
 
@@ -94,8 +93,6 @@ async function configurationInitiale() {
   if (await biometrieDisponible()) {
     try { await activerBiometrie(E.moi); toast('Biométrie activée ✓'); } catch { toast('Biométrie non activée — tu pourras le faire dans Réglages', 'info'); }
   }
-  await configurerSync(null);
-  await synchroniser();
   await charger();
   if (!E.reglages.debut) await reglage('debut', moisCourant());
   await charger();
@@ -257,7 +254,7 @@ async function dessiner() {
     vider(racine).append(
       h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget Démo', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Écon. Intérêts' }[vue.ecran]
           || (vue.ecran === 'pret' ? (E.prets.find(p => p.id === vue.pretId) || {}).nom || 'Prêt' : '')),
-        h('div', { class: 'entete-droite' }, indicateurSync, boutonReglages())),
+        h('div', { class: 'entete-droite' }, boutonReglages())), // v2.15 (démo) : pas d'indicateur de synchro
       h('main', { class: 'contenu' + (E.econVisible ? ' fab-haut' : '') }, contenu),
       barreNav());
     placerSurAujourdhui(positionAvant);
