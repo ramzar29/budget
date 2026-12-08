@@ -1,6 +1,6 @@
 {
-  "name": "Budget",
-  "short_name": "Budget",
+  "name": "Budget Démo",
+  "short_name": "Budget Démo",
   "description": "Suivi du budget familial",
   "lang": "fr-CA",
   "start_url": "./",
@@ -8,7 +8,7 @@
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#f4f6f5",
-  "theme_color": "#1f6f5c",
+  "theme_color": "#c8641e",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

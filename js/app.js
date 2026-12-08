@@ -83,7 +83,7 @@ async function apresDeverrouillage() {
 async function accueilPremiereFois() {
   vider(racine).append(h('div', { class: 'bienvenue' },
     h('div', { class: 'logo' }, '💰'),
-    h('h1', {}, 'Budget'),
+    h('h1', {}, 'Budget Démo'),
     h('p', {}, 'Suivi des dépenses et des revenus, synchronisé avec ton Google Sheets.'),
     h('button', { class: 'btn primaire large', onclick: configurationInitiale }, 'Commencer')));
 }
@@ -125,7 +125,7 @@ async function ecranVerrou() {
     ...['1', '2', '3', '4', '5', '6', '7', '8', '9', bio ? '👆' : '', '0', '⌫'].map(t =>
       t ? h('button', { class: 'touche', onclick: () => t === '👆' ? essayerBio() : touche(t) }, t) : h('span')));
   vider(racine).append(h('div', { class: 'verrou' },
-    h('div', { class: 'logo' }, '🔒'), h('h2', {}, 'Budget'),
+    h('div', { class: 'logo' }, '🔒'), h('h2', {}, 'Budget Démo'),
     h('p', { class: 'aide' }, bio ? 'Empreinte, visage ou NIP' : 'Entre ton NIP'),
     points, clavier));
   if (bio) setTimeout(essayerBio, 300);
@@ -255,7 +255,7 @@ async function dessiner() {
       ? { debut: document.activeElement.selectionStart, fin: document.activeElement.selectionEnd } : null;
     const positionAvant = window.scrollY;
     vider(racine).append(
-      h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Écon. Intérêts' }[vue.ecran]
+      h('header', { class: 'entete' }, h('h1', {}, { accueil: 'Budget Démo', transactions: 'Mouvements', recurrents: 'Récurrents', annee: 'Année', reglages: 'Réglages', econ: 'Écon. Intérêts' }[vue.ecran]
           || (vue.ecran === 'pret' ? (E.prets.find(p => p.id === vue.pretId) || {}).nom || 'Prêt' : '')),
         h('div', { class: 'entete-droite' }, indicateurSync, boutonReglages())),
       h('main', { class: 'contenu' + (E.econVisible ? ' fab-haut' : '') }, contenu),

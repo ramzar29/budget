@@ -1,7 +1,7 @@
 // Écran Réglages (profil, sécurité, synchro, catégories, commerces) et onglet Récurrents (revenus récurrents, dépenses fixes).
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
 import { E, categoriesPar, icone, reglage, rafraichirPrevus, utilisateurs, epicerie, rappelActif, enregistrerRappel } from './etat.js';
-import { sauver, supprimer, getMeta, setMeta, uuid } from './db.js';
+import { sauver, supprimer, getMeta, setMeta, uuid, toutEffacer } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
 import { blocQuand } from './quand.js';
@@ -75,7 +75,12 @@ export async function ecranReglages(rafraichir) {
     rangee('Catégories de revenus', `${categoriesPar('revenu').size} catégories`, () => gererCategories('revenu', rafraichir)),
     rangee('Commerces connus', `${E.commerces.length} commerces`, () => gererCommerces(rafraichir))));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget · v2.13'));
+  // ---- Démonstration (v2.14)
+  racine.append(section('🧹 Démonstration',
+    rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
+    h('p', { class: 'aide' }, 'Ton vrai budget est maintenant dans l\'app Android. Le Google Sheets n\'est pas modifié.')));
+
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.14'));
   return racine;
 }
 
@@ -243,6 +248,26 @@ async function relierTelephone() {
           'Téléphone perdu ? Lance « changerJeton » dans Apps Script, puis relie de nouveau vos téléphones.'),
         h('button', { class: 'btn primaire', onclick: () => fermer() }, 'Terminé'));
     } }, champ('Ton NIP', nip, 'Pour afficher le code QR.'), h('button', { type: 'submit', class: 'btn primaire' }, 'Afficher le code QR')));
+    setTimeout(() => nip.focus(), 250);
+  });
+}
+
+// ------------------------------------------------------------------ Démonstration (v2.14)
+function remettreAZero() {
+  feuille('Remettre l\'app à zéro', (corps, fermer) => {
+    const nip = h('input', { type: 'password', inputmode: 'numeric', maxlength: 8 });
+    corps.append(
+      h('p', {}, 'Toutes les données de ce téléphone seront effacées : mouvements, dépenses fixes, revenus, prêts, réglages, NIP et empreinte.'),
+      h('p', { class: 'aide' }, 'Le Google Sheets est débranché (rien de la démo n\'y sera envoyé), mais il n\'est pas modifié. '
+        + 'Vérifie d\'abord que tout ton budget est bien dans l\'app Android.'),
+      h('form', { class: 'formulaire', onsubmit: async e => {
+        e.preventDefault();
+        if (!await verifierNip(nip.value)) return toast('NIP incorrect', 'erreur');
+        if (!await confirmer('Tout effacer sur ce téléphone ? Impossible d\'annuler.', { oui: 'Tout effacer', danger: true })) return;
+        await toutEffacer();
+        fermer();
+        location.reload();
+      } }, champ('Ton NIP', nip, 'Pour confirmer que c\'est bien toi.'), h('button', { type: 'submit', class: 'btn danger' }, 'Tout effacer')));
     setTimeout(() => nip.focus(), 250);
   });
 }

@@ -424,3 +424,4 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .btn-photo:active { opacity: .85; }
 .facture-ok { display: flex; flex-direction: column; gap: 4px; background: var(--positif-fond); border-radius: 14px; padding: 14px 20px; width: min(78vw, 300px); }
 .facture-ok strong { color: var(--positif); font-size: 1.1rem; }
+.rangee.danger strong { color: var(--negatif); } /* v2.14 : remise à zéro (démo) */

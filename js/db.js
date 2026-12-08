@@ -92,6 +92,12 @@ export async function nbASynchroniser() {
 }
 
 // --- méta (local au téléphone)
+/** v2.14 (démo) : efface TOUT ce qui est sur ce téléphone (tables + méta : NIP, adresse et jeton du Sheet). Le Sheet n'est pas touché. */
+export async function toutEffacer() {
+  for (const t of [...TABLES, 'meta']) await tx(t, 'readwrite', s => { s.clear(); });
+  notifier();
+}
+
 export function getMeta(cle) {
   return tx('meta', 'readonly', s => req(s.get(cle)));
 }
