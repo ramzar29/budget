@@ -76,7 +76,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
     h('p', { class: 'aide' }, 'Efface tout ce qui a été entré sur ce téléphone, pour repartir à neuf.')));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.18'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.19'));
   return racine;
 }
 
@@ -561,22 +561,58 @@ function gererCategories(type, rafraichir) {
   });
 }
 
+/** Mots-clés appris d'un commerce, autres que son nom (v0.6.4 Android / v2.19 démo). */
+function motsAppris(c) {
+  const nom = normaliser(c.nom);
+  return String(c.motsCles || '').split('|').map(k => k.trim()).filter(k => k && normaliser(k) !== nom);
+}
+/** Fiche d'un commerce : tous ses mots appris, un par ligne, avec ✕ pour effacer un mot mal appris. */
+function ficheCommerce(depart, apres) {
+  feuille(depart.nom, (corps, fermer) => {
+    let c = depart;
+    const zone = h('div', {});
+    function dessiner() {
+      const mots = motsAppris(c);
+      zone.replaceChildren(
+        h('h3', { class: 'mots-titre' }, `Mots appris (${mots.length})`),
+        ...(mots.length ? mots.map(m => h('div', { class: 'rangee statique mot-appris' },
+          h('span', {}, '• ' + m),
+          h('button', { class: 'btn-icone', 'aria-label': 'Effacer le mot ' + m, onclick: async () => {
+            c = { ...c, motsCles: String(c.motsCles || '').split('|').filter(k => k.trim() !== m).join('|') };
+            await sauver('Commerces', c);
+            E.commerces = E.commerces.map(x => x.id === c.id ? c : x);
+            toast(`« ${m} » effacé`);
+            dessiner(); apres();
+          } }, '✕')))
+          : [h('p', { class: 'aide' }, 'Aucun mot appris pour l\'instant. L\'app en ajoute quand une photo de facture de ce commerce n\'est pas reconnue et que tu le choisis.')]));
+    }
+    corps.append(h('p', { class: 'aide' }, `${c.categorie} › ${c.sousCategorie}`), zone,
+      h('p', { class: 'aide' }, 'Ces mots servent à reconnaître ce commerce sur une photo de facture. Touche ✕ pour effacer un mot mal appris.'),
+      h('button', { class: 'btn primaire large', onclick: () => fermer() }, 'Fermer'));
+    dessiner();
+  });
+}
 function gererCommerces(rafraichir) {
   feuille('Commerces connus', (corps) => {
     const recherche = h('input', { type: 'search', placeholder: 'Rechercher…', oninput: () => dessiner() });
     const liste = h('div', {});
-    corps.append(h('p', { class: 'aide' }, 'L\'app apprend : quand tu classes un nouveau commerce, il s\'ajoute ici. La catégorie proposée est celle que tu choisis le plus souvent.'), recherche, liste);
+    corps.append(h('p', { class: 'aide' }, 'L\'app apprend : quand tu classes un nouveau commerce, il s\'ajoute ici. La catégorie proposée est celle que tu choisis le plus souvent. Touche un commerce pour voir ses mots appris.'), recherche, liste);
     function dessiner() {
       const q = normaliser(recherche.value);
       liste.replaceChildren(...E.commerces.filter(c => !q || normaliser(c.nom).includes(q))
         .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
-        .map(c => h('div', { class: 'rangee statique' },
-          h('span', {}, h('strong', {}, c.nom), h('small', {}, `${c.categorie} › ${c.sousCategorie}`)),
-          h('button', { class: 'btn-icone', 'aria-label': 'Supprimer ' + c.nom, onclick: async () => {
-            await supprimer('Commerces', c.id);
-            E.commerces = E.commerces.filter(x => x.id !== c.id);
-            dessiner(); rafraichir();
-          } }, '🗑️'))));
+        .map(c => {
+          const n = motsAppris(c).length;
+          return h('div', { class: 'rangee statique' },
+            h('span', { class: 'commerce-touche', role: 'button', tabindex: '0', onclick: () => ficheCommerce(c, dessiner) },
+              h('strong', {}, c.nom), h('small', {}, `${c.categorie} › ${c.sousCategorie}`),
+              h('small', { class: 'mots-nb' }, n ? `${n} mot${n > 1 ? 's' : ''} appris ›` : 'Aucun mot appris ›')),
+            h('button', { class: 'btn-icone', 'aria-label': 'Supprimer ' + c.nom, onclick: async () => {
+              await supprimer('Commerces', c.id);
+              E.commerces = E.commerces.filter(x => x.id !== c.id);
+              dessiner(); rafraichir();
+            } }, '🗑️'));
+        }));
     }
     dessiner();
   });

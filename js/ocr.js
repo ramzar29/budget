@@ -191,7 +191,9 @@ export async function lireFacture(lecteur, commerces, reglages, auj = new Date()
   const texte1 = lu.texte;
   let enTete = ligneEnTete(texte1), nom = ligneEnTete(texte1, true) || ligneEnTete(texte, true);
   let parNumero = commerceParIdentifiants(ids, commerces, reglages, texte1 + '\n' + texte);
-  let magasin = parNumero || commerceConnu(texte1, commerces) || commerceConnu(texte, commerces);
+  // v2.19 : un nom trouvé en haut de la facture passe avant un mot trouvé plus bas.
+  const haut1 = texte1.split('\n').slice(0, 8).join('\n');
+  let magasin = parNumero || commerceConnu(haut1, commerces) || commerceConnu(texte1, commerces) || commerceConnu(texte, commerces);
   if (!magasin && lignes.length) {
     progres('Deuxième lecture du haut de la facture…', 92);
     const haut = { x0: c.x0 - 0.04, x1: c.x1 + 0.04, y0: c.y0 - Math.max(0.03, hauteur * 0.12), y1: c.y0 + Math.max(0.08, hauteur * 0.2) };

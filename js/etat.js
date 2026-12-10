@@ -1,7 +1,7 @@
 // Données chargées en mémoire et opérations métier (sauvegarde, apprentissage, matérialisation).
 import { tous, sauver, ecrireBrut, getMeta, uuid } from './db.js';
 import { categoriesDeDepart, categoriesAjoutees, commercesDeDepart, EPOQUE, ICONES } from './defaults.js';
-import { moisCourant, occurrencesAMaterialiser, normaliser, trouverCommerce, montantA, datesRevenu, datesFixe, idFixe, montantFixe, premierPaiement, aujourdhui, decalerMois, configurerFeries } from './calc.js';
+import { moisCourant, occurrencesAMaterialiser, normaliser, cleGenerale, trouverCommerce, montantA, datesRevenu, datesFixe, idFixe, montantFixe, premierPaiement, aujourdhui, decalerMois, configurerFeries } from './calc.js';
 import { synchroniserBientot } from './sync.js';
 import { apprendre, lireRegle, idRegle } from './lecture.js';
 
@@ -106,7 +106,7 @@ async function apprendreCommerce(nom, categorie, sousCategorie) {
  */
 async function apprendreLecture(nom, enTete) {
   const cle = normaliser(enTete).replace(/\|/g, ' ');
-  if (!nom || cle.length < 4) return;
+  if (!nom || cle.length < 4 || cleGenerale(cle)) return; // v2.19 : jamais « sous total », « tps »…
   const commerces = await tous('Commerces');
   const c = commerces.find(x => normaliser(x.nom) === normaliser(nom)) || trouverCommerce(commerces, nom);
   if (!c || trouverCommerce([c], cle)) return; // déjà reconnu tel quel

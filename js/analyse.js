@@ -1,7 +1,7 @@
 // Analyse du texte lu sur une facture : total, date et commerce.
 // v19 : tolère les erreurs de lecture courantes (O/0, l/1, S/5…), vérifie le total avec sous-total + taxes
 // et le paiement par carte, et reconnaît un commerce connu malgré une ou deux lettres mal lues.
-import { trouverCommerce, normaliser } from './calc.js';
+import { trouverCommerce, normaliser, cleGenerale } from './calc.js';
 
 const pad = n => String(n).padStart(2, '0');
 const MOIS = { jan: 1, fev: 2, feb: 2, mar: 3, avr: 4, apr: 4, mai: 5, may: 5, jun: 6, juin: 6, jul: 7, juil: 7,
@@ -185,7 +185,7 @@ export function commerceApproche(texte, commerces) {
   const lignes = texte.split(/\n/).map(simplifier).filter(Boolean).slice(0, 10);
   let meilleur = null, meilleurScore = Infinity;
   for (const c of commerces) {
-    const cles = new Set([c.nom, ...String(c.motsCles || '').split('|')].map(simplifier).filter(k => k.length >= 4));
+    const cles = new Set([c.nom, ...String(c.motsCles || '').split('|')].map(simplifier).filter(k => k.length >= 4 && !cleGenerale(k)));
     for (const k of cles) {
       const tolere = k.length >= 8 ? 2 : 1;
       const nb = k.split(' ').length;

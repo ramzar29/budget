@@ -425,3 +425,9 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .facture-ok { display: flex; flex-direction: column; gap: 4px; background: var(--positif-fond); border-radius: 14px; padding: 14px 20px; width: min(78vw, 300px); }
 .facture-ok strong { color: var(--positif); font-size: 1.1rem; }
 .rangee.danger strong { color: var(--negatif); } /* v2.14 : remise à zéro (démo) */
+
+/* Commerces connus : toucher un commerce = ses mots appris (v0.6.4 / v2.19) */
+.commerce-touche { cursor: pointer; flex: 1; }
+.mots-nb { color: var(--accent); }
+.mots-titre { margin: 12px 0 4px; font-size: 1rem; }
+.mot-appris span { white-space: normal; overflow-wrap: anywhere; }

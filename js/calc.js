@@ -377,12 +377,24 @@ export const normaliser = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]
   .toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** Trouve le commerce connu correspondant à un nom ou à un texte (OCR). */
+// v2.19 (repris de l'app Android 0.6.1) : mots qu'on trouve sur toutes les factures ; une clé faite seulement de ces mots (ex. « sous total ») ne désigne aucun magasin.
+const MOTS_GENERAUX = new Set(('total sous soustotal st grand tps tvq gst qst hst tax taxe taxes tx visa mastercard mc amex debit credit '
+  + 'interac carte card merci thank thanks you nombre nb nbre d de du des la le les article articles items item facture recu receipt '
+  + 'caisse caissier caissiere transaction trans client montant achat achats approuve approved date heure time tel telephone '
+  + 'rabais economies economie solde change comptant cash paiement paye payer pay remise pourboire tip net a au et votre vos your '
+  + 'numero no www com magasin store').split(' '));
+/** Vrai si la clé (déjà normalisée) n'est faite que de mots généraux de facture, de chiffres ou de signes. */
+export function cleGenerale(k) {
+  const mots = String(k || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  return !mots.length || mots.every(m => MOTS_GENERAUX.has(m) || /^\d+$/.test(m) || m.length < 2);
+}
+
 export function trouverCommerce(commerces, texte) {
   const t = normaliser(texte);
   if (!t) return null;
   let meilleur = null, score = 0;
   for (const c of commerces) {
-    const cles = [normaliser(c.nom), ...String(c.motsCles || '').split('|').map(normaliser)].filter(Boolean);
+    const cles = [normaliser(c.nom), ...String(c.motsCles || '').split('|').map(normaliser)].filter(k => k && !cleGenerale(k));
     for (const k of cles) {
       const re = new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
       if (re.test(t) && k.length > score) { meilleur = c; score = k.length; }
