@@ -10,7 +10,7 @@ import { ouvrirSaisie, selectCategorie, decouper } from './saisie.js';
 import { blocQuand } from './quand.js';
 import { synchroniserBientot } from './sync.js';
 import { modifierFixe } from './reglages.js';
-import { analyser, apercu, soldeCalcule, depuisJour, versJour, valide, tauxAu, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
+import { analyser, apercu, soldeCalcule, expliquerInterets, joursInterets, depuisJour, versJour, valide, tauxAu, FREQUENCES, METHODES, METHODES_COURT } from './prets-calc.js';
 
 const SEP = '¦';
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -550,7 +550,8 @@ export function sectionsPret(pretId) {
         h('p', { class: 'aide' }, 'Le paiement ne change pas : quand le taux monte, c\'est la durée qui s\'allonge.')),
       section('🧾 Ajuster au relevé', ...ajusts.map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé', () => modifierAjustement(pret, r, dessiner))),
         h('button', { type: 'button', class: 'btn lien', onclick: () => modifierAjustement(pret, null, dessiner) }, '➕ Entrer le solde d\'un relevé'),
-        h('p', { class: 'aide' }, 'Si le solde de ta banque diffère un peu du calcul, entre-le ici : la suite part du vrai solde.')));
+        h('p', { class: 'aide' }, 'Si le solde de ta banque diffère un peu du calcul, entre-le ici : la suite part du vrai solde.')),
+      sectionInterets(pret, dessiner));
   };
   dessiner();
   return boite;
@@ -702,7 +703,8 @@ export function sectionsMarge(pretId) {
       section('📈 Taux', ...enfants(pretId, 'taux').sort((x, y) => y.date.localeCompare(x.date)).map(t => rangee(`${pourcent(t.taux)} · chaque jour`, `à partir du ${dateLongue(t.date)}`, () => modifierTaux(pret, t, dessiner))),
         h('button', { type: 'button', class: 'btn lien', onclick: () => modifierTaux(pret, null, dessiner) }, '➕ Changement de taux')),
       section('🧾 Ajuster au relevé', ...enfants(pretId, 'ajustement').sort((x, y) => y.date.localeCompare(x.date)).map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé', () => modifierAjustement(pret, r, dessiner))),
-        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierAjustement(pret, null, dessiner) }, '➕ Entrer le solde d\'un relevé')));
+        h('button', { type: 'button', class: 'btn lien', onclick: () => modifierAjustement(pret, null, dessiner) }, '➕ Entrer le solde d\'un relevé')),
+      sectionInterets(pret, dessiner));
   };
   dessiner();
   return boite;
@@ -822,6 +824,102 @@ function modifierRetrait(pret, r, apres) {
         r ? h('button', { type: 'button', class: 'btn danger', onclick: async () => { await retirer([r.id]); fermer(); if (apres) apres(); } }, 'Supprimer') : null,
         h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
   });
+}
+
+// ------------------------------------------------------------------ intérêts réels (v0.7.0)
+const signe = v => (v > 0 ? '+' : v < 0 ? '−' : '') + argent(Math.abs(v));
+function donneesPret(pret) {
+  return { recs: E.prets.filter(x => x.id === pret.id || x.pretId === pret.id), paiements: estMarge(pret) ? paiementsMarge(pret) : null };
+}
+function expliquer(pret, date, montant) {
+  const { recs, paiements } = donneesPret(pret);
+  return expliquerInterets(recs, pret.id, date, montant, paiements);
+}
+/** Section « 💲 Intérêts réels » : montants de la banque entrés, avec l'écart et la raison probable. */
+function sectionInterets(pret, dessiner) {
+  const reels = enfants(pret.id, 'interets').sort((x, y) => y.date.localeCompare(x.date));
+  return section('💲 Intérêts réels', ...reels.map(r => {
+    const x = expliquer(pret, r.date, Number(r.montant));
+    const detail = !x ? 'Date sans intérêts' : `Calculé ${argent(x.calcule)} · écart ${signe(x.ecart)}`
+      + (Math.abs(x.ecart) > 0.01 ? ' · ' + (x.meilleure ? x.meilleure.texte : 'raison inconnue') : '');
+    return rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, detail, () => modifierInterets(pret, r, dessiner));
+  }),
+    h('button', { type: 'button', class: 'btn lien', onclick: () => modifierInterets(pret, null, dessiner) }, '➕ Entrer les intérêts d\'un relevé'),
+    h('p', { class: 'aide' }, estMarge(pret)
+      ? 'Si les intérêts prélevés par ta banque diffèrent du calcul, entre le vrai montant : la dépense du mois prend ce montant et l\'app cherche pourquoi.'
+      : 'Si les intérêts d\'un paiement diffèrent du calcul, entre le vrai montant : le reste du paiement rembourse le capital, et l\'app cherche pourquoi.'));
+}
+
+function modifierInterets(pret, r, apres) {
+  const marge = estMarge(pret);
+  const auj = aujourdhui();
+  const depuis = depuisJour(Math.max(versJour(pret.date), versJour(auj) - (marge ? 400 : 200)));
+  const jours = joursInterets(donneesPret(pret).recs, pret.id, depuis, auj, donneesPret(pret).paiements).reverse();
+  if (r && !jours.includes(r.date)) jours.unshift(r.date);
+  feuille(r ? `Intérêts du ${dateLongue(r.date)}` : 'Intérêts d\'un relevé', (corps, fermer) => {
+    if (!jours.length) {
+      corps.append(h('p', { class: 'aide' }, marge ? 'Aucun prélèvement d\'intérêts encore (le 1er de chaque mois).' : 'Aucun paiement encore depuis le point de départ.'));
+      return;
+    }
+    const date = h('select', {}, ...jours.map(d => h('option', { value: d, selected: r ? d === r.date : d === jours[0] }, dateLongue(d))));
+    const montant = champMontant(r ? r.montant : '');
+    const note = h('input', { type: 'text', value: r?.note || '', placeholder: 'Facultatif (ex. : la banque a changé le taux le 15)' });
+    const resultat = h('div', { class: 'interets-resultat' });
+    const maj = () => {
+      const v = lireMontant(montant.value);
+      const x = expliquer(pret, date.value, v || 0);
+      if (!x) { resultat.replaceChildren(); return; }
+      const lignes = [
+        h('div', { class: 'interets-ligne' }, h('span', {}, 'Calculé par l\'app'), h('strong', {}, argent(x.calcule))),
+        h('small', { class: 'aide' }, `Période du ${dateCourte(x.debut)} au ${dateCourte(x.fin)} · taux ${pourcent(x.tauxApp)}`)];
+      if (v > 0) {
+        lignes.push(h('div', { class: 'interets-ligne' }, h('span', {}, 'Banque'), h('strong', {}, argent(v))),
+          h('div', { class: 'interets-ligne' }, h('span', {}, 'Écart'), h('strong', { class: Math.abs(x.ecart) > 0.01 ? 'negatif' : 'positif' }, signe(x.ecart))));
+        if (Math.abs(x.ecart) <= 0.01) lignes.push(h('p', { class: 'aide' }, '✓ Pas de vrai écart : une différence d\'arrondi d\'un cent au plus.'));
+        else {
+          lignes.push(h('h4', { class: 'interets-titre' }, '🔍 Pourquoi ? (explication probable)'));
+          if (!x.meilleure) lignes.push(h('p', { class: 'aide' }, '❓ Raison inconnue : aucune explication testée ne donne ce montant.'));
+          lignes.push(...x.explications.map(e => h('div', { class: 'interets-expl' + (e === x.meilleure ? ' meilleure' : '') },
+            h('span', {}, (e === x.meilleure ? '✓ ' : '• ') + e.texte), h('small', {}, `→ ${argent(e.montant)}${e.ok ? ' : correspond' : ''}`))));
+        }
+      }
+      resultat.replaceChildren(...lignes);
+    };
+    date.addEventListener('change', maj); montant.addEventListener('input', maj);
+    corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
+      e.preventDefault();
+      const v = lireMontant(montant.value);
+      if (!(v > 0)) return toast('Montant invalide', 'erreur');
+      const autre = enfants(pret.id, 'interets').find(x => x.date === date.value && (!r || x.id !== r.id));
+      const rec = { ...(autre || r || { id: uuid(), pretId: pret.id, genre: 'interets' }), date: date.value, montant: v, note: note.value.trim() };
+      if (r && autre) await retirer([r.id]); // une seule ligne par jour
+      await enregistrer(rec);
+      if (marge) await majDepenseInterets(pret, date.value, v);
+      fermer(); toast('Intérêts réels enregistrés ✓');
+      if (apres) apres();
+    } },
+      champ(marge ? 'Prélèvement du' : 'Paiement du', date),
+      champ('Intérêts écrits par la banque', montant),
+      resultat,
+      champ('Note', note, 'Ce que la banque t\'a expliqué, s\'il y a lieu.'),
+      h('div', { class: 'rangee-boutons' },
+        r ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
+          await retirer([r.id]); fermer();
+          if (apres) apres();
+        } }, 'Supprimer') : null,
+        h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
+    maj();
+  });
+}
+/** Marge : la dépense « Intérêts » du mois prend le vrai montant, même si elle est déjà confirmée (les prévues suivent seules). */
+async function majDepenseInterets(pret, date, montant) {
+  const id = `int-${pret.id}-${date.slice(0, 7)}`;
+  const t = E.transactions.find(x => x.id === id && !x.supprime);
+  if (!t || t.statut === 'prevu' || Number(t.montant) === montant) return;
+  const rec = { ...t, montant };
+  await sauver('Transactions', rec);
+  E.transactions = E.transactions.map(x => x.id === id ? rec : x);
+  synchroniserBientot();
 }
 
 // ---------- intérêts de la marge dans Mouvements : une dépense prévue le 1er de chaque mois

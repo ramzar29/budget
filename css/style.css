@@ -431,3 +431,21 @@ input.nb-perso { width: 80px; flex: 0 0 80px; }
 .mots-nb { color: var(--accent); }
 .mots-titre { margin: 12px 0 4px; font-size: 1rem; }
 .mot-appris span { white-space: normal; overflow-wrap: anywhere; }
+
+/* Champ Commerce : liste de suggestions maison (v0.7.0 / v2.20), opaque et au-dessus des autres champs */
+.auto-zone { position: relative; }
+.auto-liste { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; margin-top: 4px; background: var(--carte);
+  border: 1px solid var(--ligne); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.18); overflow: hidden; }
+.auto-liste[hidden] { display: none; }
+.auto-choix { padding: 12px 14px; border-bottom: 1px solid var(--ligne); cursor: pointer; color: var(--texte); font-size: 1rem; }
+.auto-choix:last-child { border-bottom: 0; }
+.auto-choix:active { background: var(--accent-doux); }
+
+/* Intérêts réels (v0.7.0 / v2.20) */
+.interets-resultat { margin: 4px 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--fond); }
+.interets-resultat:empty { display: none; }
+.interets-ligne { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.interets-titre { margin: 10px 0 4px; font-size: .95rem; }
+.interets-expl { display: flex; flex-direction: column; padding: 6px 0; border-top: 1px solid var(--ligne); font-size: .9rem; }
+.interets-expl small { color: var(--doux); }
+.interets-expl.meilleure span { font-weight: 600; color: var(--positif); }

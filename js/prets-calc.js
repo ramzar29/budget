@@ -19,6 +19,9 @@
 //  genre 'ajustement' : date, montant (solde du relevé à la fin de ce jour)
 //  genre 'extra'      : date, montant, transactionId (dépense créée dans le budget)
 //  genre 'retrait'    : date, montant (marge de crédit : le solde augmente)
+//  genre 'interets'   : date (jour du paiement, ou le 1er du mois pour une marge), montant (intérêts écrits par la banque), note.
+//                       v0.7.0 : remplace les intérêts calculés de ce jour-là ; le capital (prêt) suit. Comme pour un
+//                       ajustement, les scénarios (sans tel paiement…) reçoivent le même écart (deltas['i' + jour]).
 //
 // Marge de crédit (v2.04) : genre 'pret' avec methode 'marge'. Chaque jour, intérêt = solde × taux ÷ 365 (le solde ne
 // contient jamais les intérêts). Le 1er du mois, les intérêts accumulés sont prélevés dans le compte (dépense à part) :
@@ -64,7 +67,8 @@ export function preparer(recs, pretId, paiementsMarge = null) {
       taux: de('taux').map(r => ({ ...r, jour: versJour(r.date), taux: nombre(r.taux), methode: 'jour' })),
       ajustements: de('ajustement').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) })),
       extras: de('extra').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) })),
-      retraits: de('retrait').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) }))
+      retraits: de('retrait').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) })),
+      interets: de('interets').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) }))
     };
   }
   if (!c || !valide(c.date) || !(nombre(c.montant) > 0) || !(nombre(c.paiement) > 0)) return null;
@@ -75,8 +79,18 @@ export function preparer(recs, pretId, paiementsMarge = null) {
       jourReference: versJour(reference), jourDuMois: +reference.slice(8, 10) },
     taux: de('taux').map(r => ({ ...r, jour: versJour(r.date), taux: nombre(r.taux), methode: METHODES[r.methode] ? r.methode : 'jour' })),
     ajustements: de('ajustement').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) })),
-    extras: de('extra').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) }))
+    extras: de('extra').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) })),
+    interets: de('interets').map(r => ({ ...r, jour: versJour(r.date), montant: nombre(r.montant) }))
   };
+}
+
+/** Intérêts réels (v0.7.0) : remplace l'intérêt calculé du jour j par celui de la banque (ou applique le même écart). */
+function interetReel(p, res, deltas, j, calcule) {
+  if (deltas) { const d = deltas['i' + j]; return d ? r2(calcule + d) : calcule; }
+  const reel = (p.interets || []).find(x => x.jour === j);
+  if (!reel) return calcule;
+  res.deltas['i' + j] = r2(reel.montant - calcule);
+  return reel.montant;
 }
 
 /** Taux et méthode en vigueur au jour j (le premier taux s'applique aussi avant sa date). */
@@ -95,7 +109,7 @@ export function tauxAu(p, j) {
  */
 export function simuler(p, extras, opts = {}) {
   if (p.pret.marge) return simulerMarge(p, extras, opts);
-  const { deltas = null, lignes = false, reperes = [] } = opts;
+  const { deltas = null, lignes = false, reperes = [], suivi = null } = opts;
   const c = p.pret, n = PAR_ANNEE[c.frequence];
   const ext = new Map();
   for (const e of extras) ext.set(e.jour, (ext.get(e.jour) || 0) + e.montant);
@@ -109,11 +123,13 @@ export function simuler(p, extras, opts = {}) {
     j++;
     if (j > limite) { res.finJamais = true; break; }
     const t = tauxAu(p, j);
+    if (suivi && j >= suivi.de && j <= suivi.a) suivi.jours.set(j, { debut: solde, taux: t.taux, methode: t.methode });
     if (t.methode === 'jour') acc += solde * t.taux / 100 / 365;
     if (estJourPaiement(c, j)) {
       let interet;
       if (t.methode === 'jour') interet = r2(acc);
       else { const m = t.methode === 'fixe2' ? 2 : 12; interet = r2(solde * (Math.pow(1 + t.taux / 100 / m, m / n) - 1)); }
+      interet = interetReel(p, res, deltas, j, interet);
       acc = 0;
       const paiement = Math.min(c.paiement, r2(solde + interet));
       solde = r2(solde + interet - paiement);
@@ -145,7 +161,7 @@ export function simuler(p, extras, opts = {}) {
 }
 
 /** Marge de crédit : intérêts simples chaque jour, prélevés le 1er du mois (res.mensuels), plusieurs paiements. */
-function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [], jusqua = null, depuis = null, sansApres = null } = {}) {
+function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [], jusqua = null, depuis = null, sansApres = null, suivi = null } = {}) {
   const c = p.pret;
   const ajouter = (m, j, v) => m.set(j, (m.get(j) || 0) + v);
   const ext = new Map(); for (const e of extras) ajouter(ext, e.jour, e.montant);
@@ -169,11 +185,12 @@ function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [], 
   while (true) {
     j++;
     if (j > limite) { res.finJamais = true; break; }
+    if (suivi && j >= suivi.de && j <= suivi.a) suivi.jours.set(j, { debut: solde, taux: tauxAu(p, j).taux, methode: 'jour' });
     const veille = solde * tauxAu(p, j - 1).taux / 100 / 365;
     acc += veille;
     if (compte(j - 1)) cumul += veille;
     if (new Date(j * MS).getUTCDate() === 1 && acc > 0) {
-      const interet = r2(acc); acc = 0;
+      const interet = interetReel(p, res, deltas, j, r2(acc)); acc = 0;
       res.interets += interet; res.mensuels.push({ jour: j, interet });
       ligne(j, { interet });
     }
@@ -276,4 +293,92 @@ export function soldeCalcule(recs, pretId, date, paiements = null) {
   const j = versJour(date);
   const sansCeJour = { ...p, ajustements: p.ajustements.filter(a => a.jour !== j) };
   return simuler(sansCeJour, p.extras, { reperes: [j] }).reperes[j].solde;
+}
+
+// ------------------------------------------------------------------ intérêts réels (v0.7.0)
+const JOUR_PREMIER = j => new Date(j * MS).getUTCDate() === 1;
+
+/** Jours où des intérêts sont payés (prêt) ou prélevés (marge, le 1er), entre deux dates AAAA-MM-JJ. */
+export function joursInterets(recs, pretId, de, a, paiements = null) {
+  const p = preparer(recs, pretId, paiements);
+  if (!p) return [];
+  const res = [];
+  for (let j = Math.max(versJour(de), p.pret.jourDepart + 1); j <= versJour(a); j++) {
+    if (p.pret.marge ? JOUR_PREMIER(j) : estJourPaiement(p.pret, j)) res.push(depuisJour(j));
+  }
+  return res;
+}
+
+/**
+ * Intérêts d'un jour (paiement d'un prêt, ou prélèvement du 1er pour une marge) : montant calculé par l'app, et
+ * explications possibles d'un écart avec le montant de la banque. Chaque explication refait le calcul de la période.
+ * Retourne null si ce n'est pas un jour d'intérêts.
+ */
+export function expliquerInterets(recs, pretId, date, banque, paiements = null) {
+  const p0 = preparer(recs, pretId, paiements);
+  if (!p0 || !valide(date)) return null;
+  const j = versJour(date), marge = !!p0.pret.marge;
+  if (j <= p0.pret.jourDepart || !(marge ? JOUR_PREMIER(j) : estJourPaiement(p0.pret, j))) return null;
+  // Début de la période : le prélèvement ou le paiement précédent (ou le point de départ).
+  let debut = j - 1;
+  while (debut > p0.pret.jourDepart && !(marge ? JOUR_PREMIER(debut) : estJourPaiement(p0.pret, debut))) debut--;
+  // Simulation sans l'intérêt réel de ce jour-là (les autres restent), en notant le solde de chaque jour.
+  const p = { ...p0, interets: (p0.interets || []).filter(x => x.jour !== j) };
+  const suivi = { de: debut - 1, a: j + 1, jours: new Map() };
+  if (marge) simulerMarge(p, p.extras, { suivi, jusqua: j + 1 });
+  else simuler(p, p.extras, { suivi });
+  const D = k => suivi.jours.get(k) || suivi.jours.get(j);
+  const tauxApp = D(j).taux;
+  const n = marge ? 12 : PAR_ANNEE[p.pret.frequence];
+  const methode = marge ? 'jour' : tauxAu(p, j).methode;
+  const explications = [];
+  let calcule;
+  if (methode === 'jour') {
+    // Prêt : jours debut+1 … j, solde du DÉBUT de chaque jour. Marge : jours debut … j−1, solde de la FIN de chaque jour.
+    const jours = [];
+    for (let k = marge ? debut : debut + 1; k <= (marge ? j - 1 : j); k++) jours.push(k);
+    const fin = k => (!marge && k === j) ? D(k).debut : (suivi.jours.has(k + 1) ? D(k + 1).debut : D(k).debut);
+    const solde = (k, finJour) => finJour ? fin(k) : D(k).debut;
+    const somme = ({ finJour = marge, base = 365, arrondir = false, liste = jours } = {}) => r2(liste.reduce((s, k) => {
+      const v = solde(k, finJour) * D(k).taux / 100 / base;
+      return s + (arrondir ? r2(v) : v);
+    }, 0));
+    calcule = somme();
+    explications.push(
+      { code: '366', texte: 'Intérêts calculés sur une année de 366 jours', montant: somme({ base: 366 }) },
+      { code: 'solde', texte: marge ? 'Intérêts calculés sur le solde du début de chaque journée' : 'Intérêts calculés sur le solde de la fin de chaque journée',
+        montant: somme({ finJour: !marge }) },
+      { code: 'arrondi', texte: 'Intérêts arrondis au cent chaque jour', montant: somme({ arrondir: true }) },
+      { code: 'plus1', texte: `${marge ? 'Prélèvement' : 'Paiement'} compté un jour plus tard (fin de semaine, congé)`,
+        montant: r2(somme() + solde(jours[jours.length - 1], marge) * D(j).taux / 100 / 365) },
+      { code: 'moins1', texte: `${marge ? 'Prélèvement' : 'Paiement'} compté un jour plus tôt`, montant: somme({ liste: jours.slice(0, -1) }) });
+  } else {
+    const m = methode === 'fixe2' ? 2 : 12, autre = m === 2 ? 12 : 2;
+    const parPeriode = (t, mm) => r2(D(j).debut * (Math.pow(1 + t / 100 / mm, mm / n) - 1));
+    calcule = parPeriode(tauxApp, m);
+    explications.push({ code: 'compose', texte: autre === 12 ? 'Taux composé chaque mois (au lieu de 2 fois par année)' : 'Taux composé 2 fois par année (au lieu de chaque mois)',
+      montant: parPeriode(tauxApp, autre) });
+  }
+  const res = { date, debut: depuisJour(marge ? debut : debut + 1), fin: depuisJour(marge ? j - 1 : j), marge, calcule, tauxApp, methode,
+    banque: banque > 0 ? r2(banque) : null, ecart: null, explications: [], meilleure: null };
+  if (!(banque > 0)) return res;
+  res.ecart = r2(banque - calcule);
+  // Taux qui donnerait le montant de la banque (proportionnel : les intérêts suivent le taux).
+  const tauxBanque = calcule > 0 ? Math.round(tauxApp * banque / calcule * 1000) / 1000 : null;
+  // Un taux s'écrit avec 3 décimales au plus (ex. 4,515 %) : sur un gros solde, 0,001 % change déjà les intérêts de quelques cents.
+  const deux = tauxBanque === null ? null : Math.round(tauxBanque * 1000) / 1000;
+  const parTaux = deux === null ? null : r2(calcule * deux / tauxApp);
+  const pasTaux = tauxApp > 0 ? calcule * 0.0005 / tauxApp : 0; // moitié de l'effet d'un pas de 0,001 %
+  const proche = x => Math.abs(x - banque) <= 0.011;
+  // Une explication qui donne le même montant que le calcul de l'app n'explique rien (ex. aucun mouvement dans la période).
+  res.explications = explications.filter(e => Math.abs(e.montant - calcule) >= 0.005)
+    .map(e => ({ ...e, ok: proche(e.montant), ecart: r2(Math.abs(e.montant - banque)) }));
+  if (deux !== null && deux !== tauxApp) {
+    res.explications.push({ code: 'taux', texte: `Taux de ${String(deux).replace('.', ',')} % au lieu de ${String(tauxApp).replace('.', ',')} %`,
+      montant: parTaux, ok: Math.abs(parTaux - banque) <= 0.011 + pasTaux && Math.abs(deux - tauxApp) <= 1, ecart: r2(Math.abs(parTaux - banque)), tauxBanque: deux });
+  }
+  res.explications.sort((x, y) => (y.ok - x.ok) || (x.ecart - y.ecart));
+  if (Math.abs(res.ecart) <= 0.01) res.meilleure = { code: 'arrondi-final', texte: 'Pas de vrai écart : une différence d\'arrondi d\'un cent' };
+  else res.meilleure = res.explications.find(e => e.ok) || null;
+  return res;
 }

@@ -53,14 +53,36 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
   feuille(titre, (corps, fermer) => {
     let categorieTouchee = edition || !!prerempli.categorie;
     const date = h('input', { type: 'date', value: principale?.date || prerempli.date || aujourdhui(), required: true });
-    const listeId = 'commerces-' + Math.random().toString(36).slice(2);
     const commerce = h('input', {
-      type: 'text', list: listeId, autocomplete: 'off', value: principale?.commerce || prerempli.commerce || '',
+      type: 'text', autocomplete: 'off', value: principale?.commerce || prerempli.commerce || '',
       placeholder: type === 'revenu' ? 'Ex. : Grand-maman, employeur…' : 'Ex. : IGA, Petro-Canada…'
     });
-    const datalist = h('datalist', { id: listeId },
-      [...new Set(E.commerces.map(c => c.nom).concat(E.transactions.filter(t => !t.supprime && t.commerce && (!E.rapide || t.type === 'depense')).map(t => t.commerce)))]
-        .sort((a, b) => a.localeCompare(b, 'fr')).map(n => h('option', { value: n })));
+    // Liste maison sous le champ (le <datalist> d'Android s'affichait transparent, par-dessus les autres champs) :
+    // dépense = commerces connus + commerces des dépenses ; revenu = seulement les provenances des revenus.
+    const nomsConnus = [...new Set((type === 'revenu' ? [] : E.commerces.map(c => c.nom))
+      .concat(E.transactions.filter(t => !t.supprime && t.commerce && t.type === type).map(t => t.commerce)))]
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+    const listeNoms = h('div', { class: 'auto-liste' });
+    listeNoms.hidden = true;
+    const zoneCommerce = h('div', { class: 'auto-zone' }, commerce, listeNoms);
+    function cacherNoms() { listeNoms.hidden = true; listeNoms.replaceChildren(); }
+    function suggererNoms() {
+      const q = normaliser(commerce.value).trim();
+      if (!q || document.activeElement !== commerce || nomsConnus.some(n => normaliser(n) === q)) return cacherNoms();
+      const debut = nomsConnus.filter(n => normaliser(n).startsWith(q));
+      const dedans = nomsConnus.filter(n => !normaliser(n).startsWith(q) && normaliser(n).includes(q));
+      const choix = debut.concat(dedans).slice(0, 6);
+      if (!choix.length) return cacherNoms();
+      listeNoms.replaceChildren(...choix.map(n => h('div', {
+        class: 'auto-choix', role: 'option',
+        onpointerdown: e => e.preventDefault(), // garde le clavier ouvert jusqu'au choix
+        onclick: () => { commerce.value = n; cacherNoms(); commerce.dispatchEvent(new Event('change')); }
+      }, n)));
+      listeNoms.hidden = false;
+    }
+    commerce.addEventListener('input', suggererNoms);
+    commerce.addEventListener('focus', suggererNoms);
+    commerce.addEventListener('blur', () => setTimeout(cacherNoms, 150));
     const total = champMontant(edition ? arrondi(lignesTriees.reduce((s, l) => s + Number(l.montant), 0)) : prerempli.montant);
     const catPrincipale = selectCategorie(type, principale ? principale.categorie + SEP + (principale.sousCategorie || '')
       : prerempli.categorie ? prerempli.categorie + SEP + (prerempli.sousCategorie || '') : '',
@@ -214,7 +236,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       h('label', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Montant total', historiqueTxt ? ' ' : null, historiqueTxt), total,
         automatique ? h('small', { class: 'aide' }, 'Ce changement vaut seulement pour ce paiement : les suivants gardent le montant défini dans l\'onglet Récurrents.') : null),
       photo ? photo.elements.montant : null,
-      champ(type === 'revenu' ? 'Provenance' : 'Commerce', commerce), datalist,
+      champ(type === 'revenu' ? 'Provenance' : 'Commerce', zoneCommerce),
       photo ? photo.elements.commerce : null,
       champ('Catégorie', catPrincipale), suggestion, zonePret,
       type === 'depense' ? h('div', {}, zoneSeparee, reste,

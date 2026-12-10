@@ -76,7 +76,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
     h('p', { class: 'aide' }, 'Efface tout ce qui a été entré sur ce téléphone, pour repartir à neuf.')));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.19'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.20'));
   return racine;
 }
 
