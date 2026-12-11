@@ -778,6 +778,17 @@ function modifierPaiementMarge(pret, f, apres, premier = false) {
     const montant = champMontant(nouveau ? '' : prochainF.montant);
     const aPartirDu = h('input', { type: 'date', value: (prochainF && prochainF.date) || aujourdhui() });
     const quand = blocQuand(f);
+    // v0.7.2 : si la fréquence ou le premier paiement change, la date proposée suit le nouveau calendrier (sauf choix manuel).
+    let dateManuelle = false;
+    aPartirDu.addEventListener('input', () => { dateManuelle = true; });
+    const suivreCalendrier = () => {
+      if (nouveau || dateManuelle) return;
+      const q = quand.lire();
+      if (q.erreur) return;
+      aPartirDu.value = prochainPaiementFixe({ ...f, ...q }) || aujourdhui();
+    };
+    quand.element.addEventListener('change', suivreCalendrier);
+    quand.element.addEventListener('input', suivreCalendrier);
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
       const m = lireMontant(montant.value);
@@ -908,7 +919,10 @@ function modifierInterets(pret, r, apres) {
       const rec = { ...(autre || r || { id: uuid(), pretId: pret.id, genre: 'interets' }), date: date.value, montant: v, note: note.value.trim() };
       if (r && autre) await retirer([r.id]); // une seule ligne par jour
       await enregistrer(rec);
-      if (marge) await majDepenseInterets(pret, date.value, v);
+      if (marge) {
+        if (r && r.date !== date.value) await remettreDepenseInterets(pret, r); // v0.7.2 : l'ancien mois reprend le montant calculé
+        await majDepenseInterets(pret, date.value, v);
+      }
       fermer(); toast('Intérêts réels enregistrés ✓');
       if (apres) apres();
     } },
@@ -918,12 +932,29 @@ function modifierInterets(pret, r, apres) {
       champ('Note', note, 'Ce que la banque t\'a expliqué, s\'il y a lieu.'),
       h('div', { class: 'rangee-boutons' },
         r ? h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-          await retirer([r.id]); fermer();
+          await retirer([r.id]);
+          if (marge) await remettreDepenseInterets(pret, r); // v0.7.2
+          fermer();
           if (apres) apres();
         } }, 'Supprimer') : null,
         h('button', { type: 'submit', class: 'btn primaire' }, 'Enregistrer'))));
     maj();
   });
+}
+/**
+ * v0.7.2 : intérêt réel retiré (ou déplacé) : la dépense « Intérêts » confirmée de ce mois reprend le montant calculé, mais
+ * seulement si elle a encore le montant de la banque (un montant changé à la main dans Mouvements est gardé).
+ */
+async function remettreDepenseInterets(pret, ancien) {
+  const id = `int-${pret.id}-${ancien.date.slice(0, 7)}`;
+  const t = E.transactions.find(x => x.id === id && !x.supprime);
+  if (!t || t.statut === 'prevu' || Number(t.montant) !== Number(ancien.montant)) return;
+  const o = interetsMarge().find(x => x.id === id);
+  if (!o || o.montant === Number(t.montant)) return;
+  const rec = { ...t, montant: o.montant };
+  await sauver('Transactions', rec);
+  E.transactions = E.transactions.map(x => x.id === id ? rec : x);
+  synchroniserBientot();
 }
 /** Marge : la dépense « Intérêts » du mois prend le vrai montant, même si elle est déjà confirmée (les prévues suivent seules). */
 async function majDepenseInterets(pret, date, montant) {

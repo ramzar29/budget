@@ -2,7 +2,7 @@
 // Copie locale d'abord : l'app s'ouvre vite, même avec un mauvais réseau. La nouvelle version est téléchargée
 // au complet, puis utilisée à la prochaine ouverture (pas de skipWaiting : jamais deux versions mélangées).
 // Le nom du cache ne commence PAS par « budget- » : sw.js de Budget efface les siens.
-const VERSION = 'facture-v2.21';
+const VERSION = 'facture-v2.22';
 const B = '/budget/';
 const FICHIERS = [
   '/facture/', '/facture/manifest.webmanifest', '/facture/icons/icon-192.png', B + 'css/style.css',

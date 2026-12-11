@@ -117,6 +117,7 @@ export function simuler(p, extras, opts = {}) {
   const voulus = new Set(reperes);
   const res = { fin: null, finJamais: false, interets: 0, paiements: 0, lignes: [], reperes: {}, deltas: {} };
   let solde = c.solde, j = c.jourDepart, acc = 0;
+  if (suivi && j >= suivi.de && j <= suivi.a) suivi.jours.set(j, { debut: solde, taux: tauxAu(p, j).taux, methode: tauxAu(p, j).methode });
   for (const r of reperes) if (r <= j) res.reperes[r] = { solde, interets: 0 };
   const limite = j + 366 * 50;
   while (true) {
@@ -171,6 +172,7 @@ function simulerMarge(p, extras, { deltas = null, lignes = false, reperes = [], 
   const voulus = new Set(reperes);
   const res = { fin: null, finJamais: false, interets: 0, paiements: 0, lignes: [], reperes: {}, deltas: {}, mensuels: [] };
   let solde = c.solde, j = c.jourDepart, acc = 0, cumul = 0;
+  if (suivi && j >= suivi.de && j <= suivi.a) suivi.jours.set(j, { debut: solde, taux: tauxAu(p, j).taux, methode: 'jour' });
   for (const r of reperes) if (r <= j) res.reperes[r] = { solde, interets: 0, accumule: 0 };
   const limite = j + 366 * 50;
   const duJour = jour => solde * tauxAu(p, jour).taux / 100 / 365; // intérêt du jour sur le solde de fin de journée
@@ -302,11 +304,13 @@ const JOUR_PREMIER = j => new Date(j * MS).getUTCDate() === 1;
 export function joursInterets(recs, pretId, de, a, paiements = null) {
   const p = preparer(recs, pretId, paiements);
   if (!p) return [];
-  const res = [];
-  for (let j = Math.max(versJour(de), p.pret.jourDepart + 1); j <= versJour(a); j++) {
-    if (p.pret.marge ? JOUR_PREMIER(j) : estJourPaiement(p.pret, j)) res.push(depuisJour(j));
-  }
-  return res;
+  const du = versJour(de), au = versJour(a);
+  return joursCalcules(p).filter(x => x.jour >= du && x.jour <= au).map(x => depuisJour(x.jour));
+}
+/** v0.7.2 : intérêts calculés de chaque paiement (prêt) ou prélèvement (marge), d'après la simulation complète. */
+function joursCalcules(p) {
+  const res = simuler(p, p.extras, { lignes: !p.pret.marge });
+  return p.pret.marge ? res.mensuels : res.lignes.filter(l => l.interet > 0 || estJourPaiement(p.pret, l.jour));
 }
 
 /**
@@ -327,7 +331,18 @@ export function expliquerInterets(recs, pretId, date, banque, paiements = null) 
   const suivi = { de: debut - 1, a: j + 1, jours: new Map() };
   if (marge) simulerMarge(p, p.extras, { suivi, jusqua: j + 1 });
   else simuler(p, p.extras, { suivi });
-  const D = k => suivi.jours.get(k) || suivi.jours.get(j);
+  const D = k => suivi.jours.get(k);
+  if (!D(j) || !D(marge ? debut : debut + 1)) {
+    // v0.7.2 : période hors de la simulation (ex. dernier prélèvement après le remboursement de la marge) : montant calculé
+    // seulement, sans explications.
+    const x = joursCalcules(p).find(l => l.jour === j);
+    const calcule = x ? x.interet : 0;
+    const res = { date, debut: depuisJour(marge ? debut : debut + 1), fin: depuisJour(marge ? j - 1 : j), marge, calcule,
+      tauxApp: tauxAu(p, j).taux, methode: marge ? 'jour' : tauxAu(p, j).methode, banque: banque > 0 ? r2(banque) : null,
+      ecart: banque > 0 ? r2(banque - calcule) : null, explications: [], meilleure: null };
+    if (banque > 0 && Math.abs(res.ecart) <= 0.01) res.meilleure = { code: 'arrondi-final', texte: 'Pas de vrai écart : une différence d\'arrondi d\'un cent' };
+    return res;
+  }
   const tauxApp = D(j).taux;
   const n = marge ? 12 : PAR_ANNEE[p.pret.frequence];
   const methode = marge ? 'jour' : tauxAu(p, j).methode;
@@ -337,10 +352,11 @@ export function expliquerInterets(recs, pretId, date, banque, paiements = null) 
     // Prêt : jours debut+1 … j, solde du DÉBUT de chaque jour. Marge : jours debut … j−1, solde de la FIN de chaque jour.
     const jours = [];
     for (let k = marge ? debut : debut + 1; k <= (marge ? j - 1 : j); k++) jours.push(k);
-    const fin = k => (!marge && k === j) ? D(k).debut : (suivi.jours.has(k + 1) ? D(k + 1).debut : D(k).debut);
-    const solde = (k, finJour) => finJour ? fin(k) : D(k).debut;
+    const fin = k => (!marge && k === j) ? D(k).debut : (D(k + 1) || D(k)).debut;
+    const solde = (k, finJour) => finJour ? fin(k) : (D(k) || D(k + 1)).debut;
+    const tauxDu = k => (D(k) || D(k + 1)).taux;
     const somme = ({ finJour = marge, base = 365, arrondir = false, liste = jours } = {}) => r2(liste.reduce((s, k) => {
-      const v = solde(k, finJour) * D(k).taux / 100 / base;
+      const v = solde(k, finJour) * tauxDu(k) / 100 / base;
       return s + (arrondir ? r2(v) : v);
     }, 0));
     calcule = somme();
