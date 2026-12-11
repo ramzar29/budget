@@ -76,7 +76,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
     h('p', { class: 'aide' }, 'Efface tout ce qui a été entré sur ce téléphone, pour repartir à neuf.')));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.20'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.21'));
   return racine;
 }
 
@@ -456,7 +456,8 @@ export function modifierFixe(f, rafraichir) {
         await enregistrerRappel(rec.id, 'depense', rappel.coche.checked);
         E.fixes = E.fixes.filter(x => x.id !== rec.id).concat(rec);
         await rafraichirPrevus(rec.id);
-        await enregistrerMargeDeFixe(rec, pret, lm);
+        // v0.7.1 : la marge relue maintenant (un paiement a pu être ajouté ou retiré dans les cartes depuis l'ouverture).
+        await enregistrerMargeDeFixe(rec, E.prets.find(x => x.id === pret.id && !x.supprime) || pret, lm);
         if (E.majInteretsMarge) await E.majInteretsMarge();
         fermer(); rafraichir(); toast('Marge enregistrée ✓');
         return;
@@ -586,7 +587,7 @@ function ficheCommerce(depart, apres) {
           } }, '✕')))
           : [h('p', { class: 'aide' }, 'Aucun mot appris pour l\'instant. L\'app en ajoute quand une photo de facture de ce commerce n\'est pas reconnue et que tu le choisis.')]));
     }
-    corps.append(h('p', { class: 'aide' }, `${c.categorie} › ${c.sousCategorie}`), zone,
+    corps.append(h('p', { class: 'aide' }, [c.categorie, c.sousCategorie].filter(Boolean).join(' › ')), zone,
       h('p', { class: 'aide' }, 'Ces mots servent à reconnaître ce commerce sur une photo de facture. Touche ✕ pour effacer un mot mal appris.'),
       h('button', { class: 'btn primaire large', onclick: () => fermer() }, 'Fermer'));
     dessiner();
@@ -605,7 +606,7 @@ function gererCommerces(rafraichir) {
           const n = motsAppris(c).length;
           return h('div', { class: 'rangee statique' },
             h('span', { class: 'commerce-touche', role: 'button', tabindex: '0', onclick: () => ficheCommerce(c, dessiner) },
-              h('strong', {}, c.nom), h('small', {}, `${c.categorie} › ${c.sousCategorie}`),
+              h('strong', {}, c.nom), h('small', {}, [c.categorie, c.sousCategorie].filter(Boolean).join(' › ')),
               h('small', { class: 'mots-nb' }, n ? `${n} mot${n > 1 ? 's' : ''} appris ›` : 'Aucun mot appris ›')),
             h('button', { class: 'btn-icone', 'aria-label': 'Supprimer ' + c.nom, onclick: async () => {
               await supprimer('Commerces', c.id);

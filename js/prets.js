@@ -38,7 +38,23 @@ export const idsFixes = p => String((p && p.fixeId) || '').split(',').map(s => s
 export const margeDuPaiement = fixeId => E.prets.find(p => p.genre === 'pret' && !p.supprime && estMarge(p) && idsFixes(p).slice(1).includes(fixeId)) || null;
 const fixesDeMarge = p => idsFixes(p).map(id => E.fixes.find(f => f.id === id && !f.supprime)).filter(Boolean);
 /** « 100,00 $ chaque semaine + 150,00 $ chaque semaine » (ligne unique de la marge dans Récurrents, v2.05). */
-export const resumeMarge = p => fixesDeMarge(p).map(f => `${argent(montantFixe(f, aujourdhui()))} ${libelleFrequence(f.frequence).toLowerCase()}`).join(' + ');
+export const resumeMarge = p => fixesDeMarge(p).map(f => `${argent(montantProchain(f).montant)} ${libelleFrequence(f.frequence).toLowerCase()}`).join(' + ');
+/** Prochain paiement d'une dépense fixe à partir d'aujourd'hui (dans les 24 prochains mois), ou null. */
+function prochainPaiementFixe(f) {
+  const auj = aujourdhui();
+  for (let m = moisCourant(), i = 0; i < 24; m = decalerMois(m, 1), i++) { const d = datesFixe(f, m).find(x => x >= auj); if (d) return d; }
+  return null;
+}
+/**
+ * v0.7.1 : montant du PROCHAIN paiement (et non celui d'aujourd'hui) — un changement « à partir du » lundi prochain se voit
+ * tout de suite. ensuite = changement prévu plus tard que ce prochain paiement (ou null).
+ */
+function montantProchain(f) {
+  const date = prochainPaiementFixe(f);
+  const montant = montantFixe(f, date || aujourdhui());
+  const ensuite = historiqueDe(f).find(x => date && x.du > date && Number(x.montant) !== montant) || null;
+  return { date, montant, ensuite };
+}
 
 /** Paiements d'une marge : Map jour → montant, tirée de ses dépenses fixes (montant réel si le paiement a été modifié ou retiré). */
 const memoPaiements = new Map();
@@ -690,7 +706,7 @@ export function sectionsMarge(pretId) {
     boite.replaceChildren();
     if (!pret) return;
     const a = analyse(pretId);
-    boite.append(
+    boite.append(...[
       a ? h('div', { class: 'ligne-total' }, h('span', {}, `Solde aujourd'hui : ${argent(a.complet.reperes[a.auj].solde)}`),
         h('strong', { class: 'positif' }, `${a.economie ? '−' : ''}${argent(a.economie)} d'intérêts à ce jour${a.remise ? ' ' + depuisRemise(a) : ''}`)) : null,
       a ? h('button', { type: 'button', class: 'btn primaire large', onclick: () => ajouterExtra(pret, a, dessiner) }, '➕ Paiement supplémentaire') : null,
@@ -704,7 +720,7 @@ export function sectionsMarge(pretId) {
         h('button', { type: 'button', class: 'btn lien', onclick: () => modifierTaux(pret, null, dessiner) }, '➕ Changement de taux')),
       section('🧾 Ajuster au relevé', ...enfants(pretId, 'ajustement').sort((x, y) => y.date.localeCompare(x.date)).map(r => rangee(`${dateCourte(r.date)} · ${argent(r.montant)}`, 'Solde du relevé', () => modifierAjustement(pret, r, dessiner))),
         h('button', { type: 'button', class: 'btn lien', onclick: () => modifierAjustement(pret, null, dessiner) }, '➕ Entrer le solde d\'un relevé')),
-      sectionInterets(pret, dessiner));
+      sectionInterets(pret, dessiner)].filter(Boolean));
   };
   dessiner();
   return boite;
@@ -714,22 +730,18 @@ export function sectionsMarge(pretId) {
 export function zonePaiementsMarge(pretId) {
   const boite = h('div', { class: 'zone-paiements' });
   const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-  const prochain = f => {
-    const auj = aujourdhui();
-    for (let m = moisCourant(), i = 0; i < 24; m = decalerMois(m, 1), i++) { const d = datesFixe(f, m).find(x => x >= auj); if (d) return d; }
-    return null;
-  };
   const dessiner = () => {
     const pret = E.prets.find(r => r.id === pretId && !r.supprime);
     boite.replaceChildren();
     if (!pret) return;
     const fixes = fixesDeMarge(pret);
     const cartes = fixes.map((f, i) => {
-      const p = prochain(f), premier = premierPaiement(f);
+      const { date: p, montant: mp, ensuite } = montantProchain(f), premier = premierPaiement(f);
       const jour = ['hebdo', '2sem'].includes(f.frequence) && premier ? JOURS[new Date(premier + 'T12:00').getDay()] + ' · ' : '';
       return h('button', { type: 'button', class: 'carte-paiement', onclick: () => modifierPaiementMarge(pret, f, dessiner, i === 0) },
-        h('span', {}, h('strong', {}, argent(montantFixe(f, aujourdhui()))), ' ' + libelleFrequence(f.frequence).toLowerCase(),
-          h('small', {}, jour + (p ? 'prochain : ' + dateCourte(p) : 'aucun à venir'))),
+        h('span', {}, h('strong', {}, argent(mp)), ' ' + libelleFrequence(f.frequence).toLowerCase(),
+          h('small', {}, jour + (p ? 'prochain : ' + dateCourte(p) : 'aucun à venir')
+            + (ensuite ? ` · ${argent(Number(ensuite.montant))} dès le ${dateCourte(ensuite.du)}` : ''))),
         h('span', { class: 'chevron' }, '›'));
     });
     // Total : même fréquence → « par semaine » ; sinon moyenne par mois sur les 12 prochains mois.
@@ -737,17 +749,17 @@ export function zonePaiementsMarge(pretId) {
     let total = '';
     if (fixes.length > 1) {
       const NOMS = { hebdo: 'par semaine', '2sem': 'aux 2 semaines', mensuel: 'par mois' };
-      if (freqs.size === 1 && NOMS[fixes[0].frequence]) total = `Total : ${argent(fixes.reduce((s, f) => s + montantFixe(f, aujourdhui()), 0))} ${NOMS[fixes[0].frequence]}`;
+      if (freqs.size === 1 && NOMS[fixes[0].frequence]) total = `Total : ${argent(fixes.reduce((s, f) => s + montantProchain(f).montant, 0))} ${NOMS[fixes[0].frequence]}`;
       else {
         let somme = 0;
         for (let m = moisCourant(), i = 0; i < 12; m = decalerMois(m, 1), i++) for (const f of fixes) for (const d of datesFixe(f, m)) somme += montantFixe(f, d);
         total = `Total : ≈ ${argent(somme / 12)} par mois`;
       }
     }
-    boite.append(h('span', { class: 'titre-bloc' }, '💸 Paiements'), ...cartes,
+    boite.append(...[h('span', { class: 'titre-bloc' }, '💸 Paiements'), ...cartes,
       h('button', { type: 'button', class: 'btn lien', onclick: () => modifierPaiementMarge(pret, null, dessiner) }, '➕ Ajouter un paiement'),
       total ? h('small', {}, total) : null,
-      h('small', {}, 'Chaque paiement apparaît dans Mouvements. Touche une carte pour changer son montant ou sa fréquence.'));
+      h('small', {}, 'Chaque paiement apparaît dans Mouvements. Touche une carte pour changer son montant ou sa fréquence.')].filter(Boolean));
   };
   dessiner();
   return boite;
@@ -761,8 +773,10 @@ function modifierPaiementMarge(pret, f, apres, premier = false) {
     montant: '', frequence: 'hebdo', moisPaiement: '', motsCles: '', actif: true, dateReference: '', historique: '[]', jourOuvrable: '' };
   feuille(nouveau ? '➕ Ajouter un paiement' : premier ? 'Premier paiement de la marge' : 'Paiement de la marge', (corps, fermer) => {
     const hist = historiqueDe(f);
-    const montant = champMontant(nouveau ? '' : montantFixe(f, aujourdhui()));
-    const aPartirDu = h('input', { type: 'date', value: aujourdhui() });
+    // v0.7.1 : le montant affiché est celui du prochain paiement, et un changement s'applique par défaut à partir de ce paiement.
+    const prochainF = nouveau ? null : montantProchain(f);
+    const montant = champMontant(nouveau ? '' : prochainF.montant);
+    const aPartirDu = h('input', { type: 'date', value: (prochainF && prochainF.date) || aujourdhui() });
     const quand = blocQuand(f);
     corps.append(h('form', { class: 'formulaire', onsubmit: async e => {
       e.preventDefault();
