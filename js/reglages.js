@@ -1,6 +1,6 @@
 // Écran Réglages (profil, sécurité, synchro, catégories, commerces) et onglet Récurrents (revenus récurrents, dépenses fixes).
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant } from './ui.js';
-import { E, categoriesPar, icone, reglage, rafraichirPrevus, utilisateurs, epicerie, rappelActif, enregistrerRappel } from './etat.js';
+import { E, categoriesPar, icone, reglage, demandePourboire, changerPourboire, rafraichirPrevus, utilisateurs, epicerie, rappelActif, enregistrerRappel } from './etat.js';
 import { sauver, supprimer, getMeta, setMeta, uuid, toutEffacer } from './db.js';
 import { argent, FREQUENCES_FIXES, UNITES, intervalle, libelleFrequence, premierPaiement, datesChoisies, moisDuFixe, datesFixe, decalerMois, historiqueDe, montantA, montantFixe, aujourdhui, moisCourant, nomMois, normaliser, epicerieDuMois, FERIES_AUTO, joursFeries, configurerFeries, reporteOuvrable, marqueOuvrable, versDate } from './calc.js';
 import { tester, synchroniser } from './sync.js';
@@ -76,7 +76,7 @@ export async function ecranReglages(rafraichir) {
     rangee('Remettre l\'app à zéro pour une démo', 'Efface tout ce qui est sur ce téléphone et débranche le Google Sheets', () => remettreAZero(), '›', 'danger'),
     h('p', { class: 'aide' }, 'Efface tout ce qui a été entré sur ce téléphone, pour repartir à neuf.')));
 
-  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.22'));
+  racine.append(h('p', { class: 'aide centre' }, 'Budget Démo · v2.23'));
   return racine;
 }
 
@@ -525,6 +525,8 @@ function gererCategories(type, rafraichir) {
   feuille(type === 'depense' ? 'Catégories de dépenses' : 'Catégories de revenus', (corps) => {
     function dessiner() {
       corps.replaceChildren();
+      if (type === 'depense') corps.append(h('p', { class: 'aide' }, 'Touche une sous-catégorie pour que la saisie demande le pourboire (💁), '
+        + 'par exemple pour les restaurants. Touche-la encore pour l\'enlever.'));
       for (const [c, sous] of categoriesPar(type)) {
         corps.append(h('div', { class: 'cat-bloc' },
           h('div', { class: 'cat-tete' }, h('strong', {}, `${icone(c)} ${c}`),
@@ -535,7 +537,14 @@ function gererCategories(type, rafraichir) {
               E.categories = E.categories.filter(x => !ids.includes(x.id));
               dessiner(); rafraichir();
             } }, '🗑️')),
-          h('div', { class: 'puces' }, ...sous.map(s => h('span', { class: 'puce' }, s,
+          h('div', { class: 'puces' }, ...sous.map(s => h('span', { class: 'puce' + (type === 'depense' && demandePourboire(c, s) ? ' pourboire' : '') },
+            type === 'depense' ? h('button', { class: 'puce-nom', 'aria-label': (demandePourboire(c, s) ? 'Ne plus demander le pourboire pour ' : 'Demander le pourboire pour ') + s,
+              onclick: async () => {
+                const oui = !demandePourboire(c, s);
+                await changerPourboire(c, s, oui);
+                toast(oui ? `💁 Pourboire demandé pour « ${s} »` : `Plus de pourboire pour « ${s} »`);
+                dessiner();
+              } }, (demandePourboire(c, s) ? '💁 ' : '') + s) : s,
             h('button', { 'aria-label': 'Retirer ' + s, onclick: async () => {
               const rec = E.categories.find(x => x.type === type && x.categorie === c && x.sousCategorie === s);
               if (!rec) return;

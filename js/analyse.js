@@ -60,7 +60,10 @@ export const lignesTotal = lignes => lignes.map((l, i) => ({ l: enLettres(l), i 
 /** Retourne le total le plus probable (ou null). */
 export const trouverTotal = texte => analyserTotal(texte).v;
 
-/** Total le plus probable, et s'il est confirmé par autre chose sur la facture (sous-total + taxes, ou paiement). */
+/**
+ * Total le plus probable, et s'il est confirmé par autre chose sur la facture (sous-total + taxes, ou paiement).
+ * v0.8.0 : aussi sousTotal (avant taxes, ou null) et pourboire (s'il est écrit et déjà compris dans v).
+ */
 export function analyserTotal(texte) {
   const brutes = texte.split(/\n/);
   const lignes = brutes.map(l => versLettres(sansAccents(l.toLowerCase())));
@@ -110,15 +113,15 @@ export function analyserTotal(texte) {
     const iPourboire = lignes.findIndex(l => /\b(pourboire|tip|gratuite|gratuity)\b/.test(l));
     if (iPourboire >= 0) {
       const avec = Math.round((v + (valeur(iPourboire) || 0)) * 100) / 100;
-      if (avec > v && montants.some(ms => ms.some(x => Math.abs(x - avec) <= 0.01))) return { v: avec, sur: payes.some(x => egal(x, avec)) };
+      if (avec > v && montants.some(ms => ms.some(x => Math.abs(x - avec) <= 0.01))) return { v: avec, sur: payes.some(x => egal(x, avec)), pourboire: Math.round((avec - v) * 100) / 100, sousTotal };
     }
-    return res(v);
+    return { ...res(v), sousTotal };
   }
-  if (payes.length) return res(Math.max(...payes));
-  if (attendu > 0) return { v: attendu, sur: false };
+  if (payes.length) return { ...res(Math.max(...payes)), sousTotal };
+  if (attendu > 0) return { v: attendu, sur: false, sousTotal };
   // À défaut : le plus grand montant de la facture
   const tous = montants.flat().filter(v => v > 0);
-  return { v: tous.length ? Math.max(...tous) : null, sur: false };
+  return { v: tous.length ? Math.max(...tous) : null, sur: false, sousTotal };
 }
 
 function dateValide(a, m, j, auj, joursMax = 120) {

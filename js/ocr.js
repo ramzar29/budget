@@ -240,7 +240,10 @@ export async function lireFacture(lecteur, commerces, reglages, auj = new Date()
     const zone = zoneSelonRegle(lignes, regle.d, lu.forme);
     if (zone) date = dateSelonRegle([], await relire(zone), auj, regle.d);
   }
-  return { montant, date, commerce: magasin ? magasin.nom : nom, connu: !!magasin, parNumero: !!parNumero, enTete, etat, ids, texte, lignes, forme: lu.forme };
+  // v0.8.0 : pourboire écrit sur la facture (compris dans le total lu) et sous-total, pour le champ Pourboire.
+  const pourboire = montant !== null && montant === total.v ? total.pourboire || 0 : 0;
+  return { montant, date, commerce: magasin ? magasin.nom : nom, connu: !!magasin, parNumero: !!parNumero, enTete, etat, ids, texte, lignes, forme: lu.forme,
+    pourboire, sousTotal: total.sousTotal || null };
 }
 
 /** Choix : prendre une photo avec l'appareil, ou choisir une image (capture d'écran, photo déjà prise). */

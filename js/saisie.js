@@ -1,6 +1,6 @@
 // Saisie et modification des dépenses / revenus, liste des transactions, confirmation des paies.
 import { h, feuille, toast, confirmer, champ, champMontant, lireMontant, ajouterFermable } from './ui.js';
-import { E, categoriesPar, categoriePour, enregistrerFacture, fixeCorrespondant, icone, montantsAConfirmer, donneesCalc } from './etat.js';
+import { E, categoriesPar, categoriePour, enregistrerFacture, fixeCorrespondant, icone, montantsAConfirmer, donneesCalc, demandePourboire } from './etat.js';
 import { sauver, supprimer, uuid } from './db.js';
 import { argent, arrondi, aujourdhui, nomMois, calculerMois, versDate, historiqueMontantDe, montantModifie, normaliser } from './calc.js';
 import { synchroniserBientot } from './sync.js';
@@ -49,6 +49,22 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
   const automatique = edition && ['fixe', 'paie', 'revenu-recurrent'].includes(principale.source);
   const totalAvant = edition ? arrondi(lignesTriees.reduce((s, l) => s + Number(l.montant), 0)) : 0;
   const chaineAvant = edition ? historiqueMontantDe(lignesTriees.find(l => historiqueMontantDe(l).length) || {}) : [];
+  // v0.8.0 : pourboire écrit sur la facture et compris dans le total lu → séparé (Montant de la facture + Pourboire).
+  const pourboireLu = !edition && prerempli.lecture && prerempli.lecture.pourboire > 0 && Number(prerempli.montant) === prerempli.lecture.montant
+    && prerempli.lecture.pourboire < prerempli.montant ? prerempli.lecture.pourboire : 0;
+  // Dépense déjà enregistrée avec un pourboire : la note « Facture X $ + pourboire Y $ » redonne les deux montants.
+  const pourboireAvant = (() => {
+    if (!edition || type !== 'depense') return null;
+    const m = /Facture ([\d\s\u00a0\u202f,.]+?)\s*\$ \+ pourboire ([\d\s\u00a0\u202f,.]+?)\s*\$/.exec(principale.note || '');
+    if (!m) return null;
+    const facture = lireMontant(m[1]), tip = lireMontant(m[2]);
+    return facture > 0 && tip > 0 && Math.abs(facture + tip - totalAvant) < 0.005 ? { facture, tip } : null;
+  })();
+  if (pourboireLu) {
+    const sans = arrondi(prerempli.montant - pourboireLu);
+    prerempli.lecture.montant = sans;
+    prerempli = { ...prerempli, montant: sans };
+  }
 
   feuille(titre, (corps, fermer) => {
     let categorieTouchee = edition || !!prerempli.categorie;
@@ -83,13 +99,52 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
     commerce.addEventListener('input', suggererNoms);
     commerce.addEventListener('focus', suggererNoms);
     commerce.addEventListener('blur', () => setTimeout(cacherNoms, 150));
-    const total = champMontant(edition ? arrondi(lignesTriees.reduce((s, l) => s + Number(l.montant), 0)) : prerempli.montant);
+    const total = champMontant(edition ? (pourboireAvant ? pourboireAvant.facture : arrondi(lignesTriees.reduce((s, l) => s + Number(l.montant), 0))) : prerempli.montant);
+    const etiquetteTotal = h('span', {}, 'Montant total');
     const catPrincipale = selectCategorie(type, principale ? principale.categorie + SEP + (principale.sousCategorie || '')
       : prerempli.categorie ? prerempli.categorie + SEP + (prerempli.sousCategorie || '') : '',
-      { onchange: () => { categorieTouchee = true; majReste(); majPret(true); } });
+      { onchange: () => { categorieTouchee = true; majReste(); majPret(true); majPourboire(); } });
     const suggestion = h('small', { class: 'aide suggestion' });
     const photo = !edition && prerempli.lecture ? outilsPhoto(prerempli, { montant: total, commerce, date }) : null;
     const note = h('input', { type: 'text', value: principale?.note || prerempli.note || '', placeholder: 'Facultatif' });
+
+    // ---- Pourboire (v0.8.0) : sous-catégories choisies dans Réglages › Catégories (💁), ou pourboire lu sur la photo.
+    const sousTotalLu = !edition && prerempli.lecture && prerempli.lecture.sousTotal > 0 ? prerempli.lecture.sousTotal : null;
+    const tipDepart = pourboireLu || (pourboireAvant && pourboireAvant.tip) || 0;
+    const pourboire = champMontant(tipDepart ? tipDepart.toFixed(2).replace('.', ',') : '');
+    const baseTxt = h('small', { class: 'aide' });
+    const totalTxt = h('div', { class: 'pourboire-total' });
+    const boutonsPct = [15, 18, 20].map(pct => h('button', { type: 'button', class: 'btn secondaire petit', onclick: () => {
+      const b = basePourboire();
+      if (!b.montant) return toast('Entre d\'abord le montant de la facture', 'erreur');
+      pourboire.value = String(arrondi(b.montant * pct / 100).toFixed(2)).replace('.', ',');
+      majPourboire();
+    } }, pct + ' %'));
+    const zonePourboire = h('div', { class: 'zone-pourboire' },
+      h('span', { class: 'etiquette' }, '💁 Pourboire'),
+      h('div', { class: 'pourboire-ligne' }, ...boutonsPct, pourboire), baseTxt, totalTxt);
+    zonePourboire.style.display = 'none';
+    /** Base des pourcentages : le sous-total lu (avant taxes) s'il est plus petit que la facture, sinon le montant de la facture. */
+    function basePourboire() {
+      const facture = lireMontant(total.value) || 0;
+      return sousTotalLu && sousTotalLu < facture ? { montant: sousTotalLu, avantTaxes: true } : { montant: facture, avantTaxes: false };
+    }
+    const pourboireVisible = () => zonePourboire.style.display !== 'none';
+    const montantPourboire = () => pourboireVisible() ? Math.max(0, lireMontant(pourboire.value) || 0) : 0;
+    /** Total de la dépense = montant de la facture + pourboire. */
+    const totalDepense = () => arrondi((lireMontant(total.value) || 0) + montantPourboire());
+    function majPourboire() {
+      const { categorie, sousCategorie } = decouper(catPrincipale.value);
+      const voir = type === 'depense' && !automatique && (pourboireLu > 0 || !!pourboireAvant || (!!catPrincipale.value && demandePourboire(categorie, sousCategorie)));
+      zonePourboire.style.display = voir ? '' : 'none';
+      etiquetteTotal.textContent = voir ? 'Montant de la facture' : 'Montant total';
+      if (!voir) return;
+      const b = basePourboire();
+      baseTxt.textContent = b.montant ? `Les % sont calculés sur ${argent(b.montant)}${b.avantTaxes ? ' (sous-total avant taxes, lu sur la photo)' : ' (montant de la facture)'}.` : '';
+      totalTxt.textContent = montantPourboire() ? `Total de la dépense : ${argent(totalDepense())}` : '';
+      majReste();
+    }
+    pourboire.addEventListener('input', majPourboire);
 
     // Case bleue « Paiement extra sur un prêt » (nouvelle dépense sur une seule ligne, catégorie d'un prêt ou Remboursement dette).
     const casePret = h('input', { type: 'checkbox' });
@@ -136,7 +191,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
 
     function majReste() {
       if (!lignesSep.length) { reste.textContent = ''; reste.className = 'reste'; return; }
-      const t = lireMontant(total.value) || 0;
+      const t = totalDepense();
       const autres = lignesSep.reduce((s, l) => s + (lireMontant(l.m.value) || 0), 0);
       const r = arrondi(t - autres);
       const nomCat = decouper(catPrincipale.value);
@@ -151,12 +206,12 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
         catPrincipale.value = p.categorie + SEP + (p.sousCategorie || '');
         if (!catPrincipale.value) catPrincipale.value = p.categorie + SEP;
         suggestion.textContent = `Catégorie proposée selon « ${p.nom || commerce.value} » — modifiable.`;
-        majReste(); majPret(true);
+        majReste(); majPret(true); majPourboire();
       }
     }
     commerce.addEventListener('change', proposer);
     commerce.addEventListener('input', () => { if (commerce.value.length >= 3) proposer(); });
-    total.addEventListener('input', majReste);
+    total.addEventListener('input', () => { majReste(); majPourboire(); });
     date.addEventListener('input', () => majPret());
 
     if (edition) lignesTriees.slice(1).forEach(l => ajouterLigne(l));
@@ -164,8 +219,17 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
 
     async function enregistrer(ev) {
       ev.preventDefault();
-      const t = lireMontant(total.value);
-      if (!t || t < 0) return toast('Entre un montant', 'erreur');
+      const facture = lireMontant(total.value);
+      if (!facture || facture < 0) return toast('Entre un montant', 'erreur');
+      const tip = montantPourboire();
+      const t = tip ? arrondi(facture + tip) : facture;
+      // Note automatique du pourboire (remplace celle d'avant si la dépense est modifiée).
+      const RE_NOTE = /\s*(·\s*)?Facture [^·]*\+ pourboire [^·]*\$/;
+      let texteNote = note.value.trim();
+      if (tip) {
+        const auto = `Facture ${argent(facture)} + pourboire ${argent(tip)}`;
+        texteNote = RE_NOTE.test(texteNote) ? texteNote.replace(RE_NOTE, (m, p) => (p ? ' · ' : '') + auto).trim() : [texteNote, auto].filter(Boolean).join(' · ');
+      } else if (pourboireAvant) texteNote = texteNote.replace(RE_NOTE, '').trim();
       if (!catPrincipale.value) return toast('Choisis une catégorie', 'erreur');
       if (!date.value) return toast('Choisis une date', 'erreur');
       const autres = lignesSep.map(l => ({ id: l.id, refId: l.refId, saisiPar: l.saisiPar, ...decouper(l.sel.value), montant: lireMontant(l.m.value) }));
@@ -198,7 +262,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       }
       await enregistrerFacture({
         factureId: principale?.factureId, date: date.value, commerce: commerce.value.trim(), type, lignes,
-        source: principale?.source || source, note: note.value.trim(), remplaceFixeId,
+        source: principale?.source || source, note: texteNote, remplaceFixeId,
         anciennesLignes: lignesExistantes || [], historiqueMontant: chaine.length >= 2 ? JSON.stringify(chaine) : '',
         enTeteLue: !edition && prerempli.lu ? (photo ? photo.enTete() : prerempli.enTete || '') : '',
         apprentissage: photo ? photo.apprentissage() : null
@@ -233,9 +297,10 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
     const form = h('form', { class: 'formulaire', onsubmit: enregistrer },
       miniature,
       prerempli.lu ? h('p', { class: 'bandeau-lu' }, '📷 Valeurs lues sur la photo — vérifie-les et corrige au besoin.') : null,
-      h('label', { class: 'champ' }, h('span', { class: 'etiquette' }, 'Montant total', historiqueTxt ? ' ' : null, historiqueTxt), total,
+      h('label', { class: 'champ' }, h('span', { class: 'etiquette' }, etiquetteTotal, historiqueTxt ? ' ' : null, historiqueTxt), total,
         automatique ? h('small', { class: 'aide' }, 'Ce changement vaut seulement pour ce paiement : les suivants gardent le montant défini dans l\'onglet Récurrents.') : null),
       photo ? photo.elements.montant : null,
+      zonePourboire,
       champ(type === 'revenu' ? 'Provenance' : 'Commerce', zoneCommerce),
       photo ? photo.elements.commerce : null,
       champ('Catégorie', catPrincipale), suggestion, zonePret,
@@ -251,6 +316,7 @@ export function ouvrirSaisie({ type = 'depense', lignesExistantes = null, prerem
       texteLu);
     corps.append(form);
     majPret(true);
+    majPourboire();
     if (!edition && !prerempli.montant) setTimeout(() => total.focus(), 250);
   }, { surFermer: () => {
     if (prerempli.image) URL.revokeObjectURL(prerempli.image); // l'image est jetée

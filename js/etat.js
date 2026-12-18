@@ -52,6 +52,28 @@ export async function initialiserSiVide() {
   if (manquantes.length) await ecrireBrut('Categories', manquantes.map(c => ({ ...c, _sale: true })));
 }
 
+/**
+ * v0.8.0 : sous-catégories de dépenses qui demandent le pourboire. Réglage partagé « pourboire » = JSON ["cat¦sous", …]
+ * (normalisés) ; absent = par défaut, seulement la sous-catégorie « Restaurants ».
+ */
+const clePourboire = (categorie, sous) => normaliser(categorie) + '¦' + normaliser(sous || '');
+function listePourboire() {
+  try { const v = JSON.parse(E.reglages.pourboire); if (Array.isArray(v)) return v; } catch { /* absent : par défaut */ }
+  return null;
+}
+export function demandePourboire(categorie, sous) {
+  const l = listePourboire();
+  return l ? l.includes(clePourboire(categorie, sous)) : normaliser(sous || '') === 'restaurants';
+}
+export async function changerPourboire(categorie, sous, oui) {
+  const l = listePourboire() || E.categories.filter(c => c.type === 'depense' && demandePourboire(c.categorie, c.sousCategorie))
+    .map(c => clePourboire(c.categorie, c.sousCategorie));
+  const cle = clePourboire(categorie, sous);
+  const nouvelle = [...new Set(l.filter(x => x !== cle).concat(oui ? [cle] : []))];
+  E.reglages.pourboire = JSON.stringify(nouvelle);
+  await reglage('pourboire', E.reglages.pourboire);
+}
+
 export async function reglage(id, valeur) {
   await sauver('Reglages', { id, valeur });
   synchroniserBientot();
